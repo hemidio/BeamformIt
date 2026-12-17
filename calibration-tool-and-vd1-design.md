@@ -1,6 +1,6 @@
-# 麦克风校准工具 与 模拟设备 profile VD-1 · 设计（总纲 v2.9 输入）**v1.1**
+# 麦克风校准工具 与 模拟设备 profile VD-1 · 设计（总纲 v2.9 输入）**v2.0**
 
-> 版本：**v1.1** ｜ 范围边界已定稿（硬件风险不在本期范围；真机对比列 backlog）｜ 版本记录见 §8
+> 版本：**v2.0** ｜ 三层体系（L0 筛选 / L1 电学 / L2 声学）已定稿；`calib` 分段以 [CR-07]–[CR-10] 提交、**受理前不生效** ｜ 版本记录见 §8
 
 > 定位：**设计文档，不含实现代码**；作为总纲 v2.9 的输入，供系统架构师汇总。
 > 契约基线：`audio-system-plan.md` **v0.7** 的 `AudioFrame v1` / `DoaResult v1.1` / `calib.json v1`，以及总纲 `MAD v1` 现状。
@@ -20,7 +20,10 @@
 | VD-1 | 本机模拟输出作为被测设备，`device_class=simulated`，走与真机**同一契约**；**本期范围**=契约/链路/拟合算术/校准工具验收。时钟漂移、自噪声、麦克风失配**不在本期范围，由硬件阶段单独排期**（3.5 是移交清单，不是否决项）|
 | 阶段验收 | **AC-01…AC-13 在 `VD-1` 上全部通过**即本期校准工具验收通过；原 AC-14（真机 `none` vs `full`）移入硬件阶段 backlog `H-BL1`，不作本期否决项 |
 | VD-1 → 真机 | 同 profile / 同配置 / 同数据集 / 同种子，**只换 `device_class`**，按 3.7 的 C1–C10 比对与容差判定，`portable` 标记可沿用性 |
-| 新增 schema | 6 条 [CR]，全部为可选字段或命名收敛；不采纳时均可降级为"报告字段/命名约定"，**不阻塞本期** |
+| 三层体系 | **L0 器件筛选**（不是校准：分箱/判死/配对）+ **L1 单通道电学校准**（耦合腔/活塞发声器）+ **L2 成阵声学校准**（= 原 `full`，补拒绝门限）。L0 与 `none/quick/full` **正交**：它是入口门禁，L0=reject 则三者全部不可执行 |
+| `calib` 分段 | v2.0 目标结构分 `device`（L0+L1，随器件）/ `array`（L2，随装配）两段；**属 schema 变更**，走 [CR-07]–[CR-10]，受理前生效结构仍是 v1（工具支持双格式输出）|
+| L2 拒绝门限 | 修正量超限即**退板**：`\|gain\| > 3.0 dB`、`\|delay\| > 0.25 采样`、任一 1/3 oct `\|eq\| > 6 dB`、`WNG 下降 > 3 dB`；**禁止用校准掩盖器件缺陷** |
+| 新增 schema | 10 条 [CR]，全部为可选字段或命名收敛；不采纳时均可降级为"报告字段/命名约定"，**不阻塞本期** |
 
 ---
 
@@ -104,6 +107,19 @@ mical calibrate --profile vd1-r1mirror --scenario full \
 | 产物 | 恒等 `calib` + 报告 | `calib`（`env`+`channels`）+ 报告 | 同左 + 自噪声实测 + 4 方位映射证据 |
 | 适用 | 基线臂、回归对齐、VD-1 契约测试 | **仅抽检**、日常复核（**不得出厂放行**；架构师定稿）| **出厂必须**、换装/维修后、算法验收前置（架构师定稿：出厂仍必须 `full`）|
 
+### 2.2.1 三层分工与 `none`/`quick`/`full` 的映射
+
+| 层 | 名称 | 是否属于"校准" | 何时执行 | 与三类场景的关系 | 产物落点 |
+| --- | --- | --- | --- | --- | --- |
+| **L0** | 器件筛选 | **不是校准**（筛选 / 分箱 / 判死 / 相位配对）| 来料或产线首站，**在任何 scenario 之前** | **正交**：不属于 `none/quick/full` 任何一个；三者都以其为前提；**L0 = reject ⇒ 三类场景全部不可执行** | `calib.device`（[CR-07]）+ 筛选报告 |
+| **L1** | 单通道电学校准 | 是（电学计量）| 产线 / 维修后；可缓存复用 | `none`：**不执行**（恒等）；`quick` / `full`：**必做**，缺失即拒绝加载 | `calib.device` |
+| **L2** | 成阵声学校准 | 是（声学）| 装成整机后 | `none`：不执行；`quick`：2 测点；`full`：4 测点 + 静音 + 映射/朝向 | `calib.array` |
+
+**结论（必须记住的三句）**
+1. **L0 是筛选，不是校准**：它不产生任何修正量，只产生 `pass/weak/reject` 与分箱结论；把它叫"校准"会让人误以为"L0 通过就能用"。
+2. **场景枚举不变**：`none/quick/full` 仍是三个值，不新增枚举（避免 `calib`/`AudioFrame` 契约外溢）；L0/L1 是**阶段**，由 CLI 的 `--layer l0|l1|l2` 显式指定。
+3. **`mical calibrate --scenario full` 隐含 L1 + L2**，可用 `--reuse-l1` 复用已缓存的 L1 结果；`--scenario none` **不触发 L1/L2**，但仍要求 L0 已 `pass`（否则拒绝签发恒等 `calib`）。
+
 ### 2.3 `none` 的严格定义（**关键**）
 
 **定义**：`none` = **"不做校准、保留基线"**，即：
@@ -160,8 +176,11 @@ mical calibrate --profile vd1-r1mirror --scenario full \
 
 ```mermaid
 flowchart TD
-  A["place 布置<br/>测点/角度/距离/高度/环境登记"] --> B["doctor 自检<br/>设备/旁路回读/本底"]
-  B --> C["measure 测量<br/>逐测点播扫频+粉噪+静音<br/>WAV+sidecar"]
+  L0["L0 器件筛选（非校准，入口门禁）<br/>1 kHz 灵敏度/极性/THD/自噪声 → bin A/B/C 或 reject"] --> A["place 布置<br/>测点/角度/距离/高度/环境登记"]
+  A --> B["doctor 自检<br/>设备/旁路回读/本底"]
+  L0 -- reject --> X0["拒绝入阵<br/>不出 calib、不进 L1/L2"]
+  B --> L1["L1 单通道电学校准<br/>耦合腔/活塞发声器：增益/相位/自噪声"]
+  L1 --> C["measure 测量<br/>逐测点播扫频+粉噪+静音<br/>WAV+sidecar"]
   C --> D["fit 拟合<br/>增益/延迟/频响/自噪声<br/>+ 异常剔除"]
   D --> E{"硬校验<br/>SNR/削波/映射/几何/RT60"}
   E -- 失败 --> X["不出 calib<br/>退出码 3/4"]
@@ -172,7 +191,7 @@ flowchart TD
   H -- 达标 --> Z["report 出报告<br/>JSON+Markdown+artifacts sha256"]
 ```
 
-六阶段职责：`place`（人工作业单）→ `doctor`（写前把关）→ `measure`（只采集，不判）→ `fit`（纯离线、可重跑）→ `write`（原子、失败不留半成品）→ `verify/report`（独立证据 + 可追溯）。
+职责：**L0 筛选**（入口门禁，不产生修正量）→ `place`（人工作业单）→ `doctor`（写前把关）→ **L1 电学校准**（器件级）→ `measure`（只采集，不判）→ `fit`（纯离线、可重跑）→ `write`（原子、失败不留半成品；`device`/`array` 两段可独立更新）→ `verify/report`（独立证据 + 可追溯）。L0 = reject 时整条链终止，`X0` 是唯一出口。
 
 ### 2.7 拟合内容与归一化约束
 
@@ -187,23 +206,74 @@ flowchart TD
 
 **不拟合项（明确排除）**：房间校正、扬声器均衡、绝对灵敏度（属 `MAD`）、时钟偏差（属 3.5 的**移交项**，不在本期范围）。
 
-### 2.8 写 `calib`：字段映射与写入规则
+### 2.8 写 `calib`：分段结构（`device` / `array`）与写入规则
 
-| `calib` 字段 | 来源 | 规则 |
+**为什么分段**（v2.0 目标）：L0/L1 产出的是**器件级**事实（灵敏度、极性、THD、自噪声、1 kHz 相位），随器件走、与装配无关；L2 产出的是**成阵级**事实（相对增益/延迟/频响、映射、指向性），随装配走。混在一段会导致三个具体问题：换板要重做全部校准；器件筛选结论无法跨整机复用；审计无法区分"器件不合格"与"装配不合格"。
+
+| 段 | 来源层 | 生命周期锚点 | 可独立更新 | 主要消费者 |
+| --- | --- | --- | --- | --- |
+| `device` | L0 + L1 | 器件序列号 | 是（同型号换批、维修换件）| 产线筛选、售后判责、`MAD #31` 校核 |
+| `array` | L2 | `assembly_id` | 是（重装后只重做 L2）| 运行时处理链（增益/延迟/EQ）|
+| `env` / `valid` | 全局 | 时间窗 | 随任一段重写 | 加载校验 |
+| `contract_version` / `calib_id` / `mad_ref` | 全局 | — | 否 | 全部消费方 |
+
+**`device` 段字段（[CR-07]）**
+
+| 字段 | 类型/单位 | 说明 |
 | --- | --- | --- |
-| `contract_version` | 常量 `"1.0"` | 与 `AudioFrame.contract_version` 同源 |
-| `calib_id` | 工具生成 | 与 `AudioFrame.calib_id` 必须一致；不一致 → `E_CALIB` |
-| `mad_ref` | 输入 `MAD` | 记录 `array_id` + `mad/1.0`；**[CR-06]**：现主文档示例写作 `asd_ref`（历史名），待 CT-6 受理后统一 |
-| `device` | `doctor` + profile | 含 `model/fw/vid/pid` 与固件增益变体 |
-| `fs` | `MAD.sampling.fs` | 必须相等，否则 `E_FS` |
-| `mapping` / `mapping_verified` | 脉冲校验 | `false` ⇒ 只允许离线分析（沿用现有约束）|
-| `directivity` | 可选测量 | `measured=false` 时字段为 `null`，不得填猜测值 |
-| `geometry` | `MAD.geometry` | 逐字复制（含 `mics`/`axis`），不重新推导 |
-| `channels[]` | `fit` 输出 | 通道名用 `mic0..micN-1`；`eq_bands` 空数组表示"仅增益/延迟" |
-| `env` | 人工输入 + 传感器 | `temp_c`/`rh_pct` 必填 |
-| `valid` | 工具策略 | 默认 12 个月；**拆装/换固件/换声学结构后自动作废**（工具在 `doctor` 里比对 `device.fw` 与结构指纹）|
+| `device.serial` / `model` / `fw` / `vid` / `pid` | string | 与 `AudioFrame`/profile 注册表一致 |
+| `device.measured_at` | ISO8601 | 最近一次 L0/L1 时间 |
+| `device.method` | enum | `coupler_1khz` / `pistonphone_250hz` / `acoustic_room` / `electrical_ref` |
+| `device.channels[].ch` | int | `mic0..micN-1` |
+| `device.channels[].sensitivity_dbfs_94spl` | dBFS | 实测灵敏度（1 kHz，以 94 dB SPL 为参考）|
+| `device.channels[].sensitivity_delta_db` | dB | 相对标称（或阵列中位数）的偏差 |
+| `device.channels[].bin` | enum | `A` / `B` / `C` / `reject`（箱宽见 2.13）|
+| `device.channels[].polarity` | enum | `normal` / `inverted` |
+| `device.channels[].thd_pct` | % | 94 dB SPL、1 kHz 处 |
+| `device.channels[].self_noise_dbov` | dBov | 静音 10 s 实测（**实测值**，区别于 `MAD #31` 的**声明值**）|
+| `device.channels[].phase_deg_1khz` | ° | 相对参考通道，1 kHz 处 |
+| `device.pairing[]` | array | `{pair:[i,j], dg_db, dphi_deg, null_depth_db}`（DMA 配对，见 2.13.3）|
+| `device.screening` | object | `{verdict: pass/weak/reject, reject_reasons[]}` |
 
-**写入规则**：同目录临时文件 → `fsync` → `rename` 原子替换；**任何硬校验失败都不产生新文件**，旧文件 mtime 不变（便于审计判断"是否被覆盖"）。
+**`array` 段字段（[CR-08]）**
+
+| 字段 | 类型/单位 | 说明 |
+| --- | --- | --- |
+| `array.assembly_id` | string | 装配体编号（结构指纹：外壳批次 + 装配日期 + 工位）|
+| `array.mad_ref` | string | 必须等于顶层 `mad_ref` |
+| `array.fs` | Hz | 必须等于 `MAD.sampling.fs` |
+| `array.mapping` / `mapping_verified` | — | 沿用 v1 语义，迁移到本段 |
+| `array.geometry` / `directivity` | — | **引用** `MAD`，不重新定义（逐字复制，冲突即报错）|
+| `array.channels[].gain_db` | dB | 相对阵列均值，`Σ ≈ 0`（`R1` 亦如此；此处"相对"只表示归一口径，不是"只描述形状"）|
+| `array.channels[].delay_samples` | 采样 | 分数延迟 |
+| `array.channels[].eq_bands[]` | `{f_hz, gain_db}` | 1/3 或 1/1 倍频程 |
+| `array.fit.scenario` | enum | `quick` / `full` |
+| `array.fit.max_abs_gain_db` / `max_abs_delay_samples` / `max_abs_eq_db` | dB / 采样 / dB | 用于 2.9.1 拒绝门限判定与留痕 |
+| `array.fit.rejection_threshold_hit` | bool | `true` ⇒ 本 `calib` **不得签发** |
+
+**校验规则（新增 `CVA-01…CVA-08`，编号独立于 `V` 组，避免与总纲 `V01–V19` 撞号）**
+
+| 编号 | 规则 | 处置 |
+| --- | --- | --- |
+| `CVA-01` | `device.serial` 非空且与 profile 注册表一致 | 拒绝 |
+| `CVA-02` | `device.channels[].bin` 可由 `sensitivity_delta_db` 复算（容差 ±0.05 dB）| 拒绝（防止手改结论）|
+| `CVA-03` | `device.screening.verdict = reject` ⇒ **禁止**存在 `array` 段、禁止实时加载 | 拒绝（硬门禁）|
+| `CVA-04` | `array.mad_ref == mad_ref` 且 `array.fs == MAD.sampling.fs` | 拒绝 |
+| `CVA-05` | `Σ array.channels[].gain_db ∈ [−0.1, +0.1]` | 拒绝 |
+| `CVA-06` | `\|gain\| ≤ 3.0`、`\|delay\| ≤ 0.25`、任一 `\|eq\| ≤ 6.0`，**超限即拒绝，不得截断** | 拒绝（2.9.1）|
+| `CVA-07` | `array.fit.rejection_threshold_hit = false` | 拒绝 |
+| `CVA-08` | `valid.from ≤ now ≤ valid.until`（两段各自判定，`array` 可先失效）| 拒绝/降级 |
+
+**与 `MAD` / `CT` 的关系**
+
+| 关系 | 说明 |
+| --- | --- |
+| `MAD` 是**声明**，`calib` 是**实测** | `MAD.self_noise_dbov`(#31) 为器件声明值，`device.channels[].self_noise_dbov` 为实测值；二者可并存、允许偏差（校核阈值见 2.9），**不是重复计量**（V18 的约束针对"增益绝对值"）|
+| 几何/映射不重定义 | `array.geometry`/`array.mapping` 只做**引用与逐字复制**，冲突即 `E_CHMAP`/`E_MAD` |
+| 契约版本 | 顶层 `contract_version` 仍为 `"1.0"`；新增 `schema_version = "2.0"`（[CR-09]）。**受理前工具按 `--emit 1\|2` 双格式输出**：v1 扁平结构 + `device_*`/`array_*` 前缀（降级方案）|
+| 运行时选择 | `AudioFrame.calib_id` 不变；加载器按 `schema_version` 分派，`1.x` 走旧解析、`2.0` 走分段解析 |
+
+**写入规则**：同目录临时文件 → `fsync` → `rename` 原子替换；`device` 与 `array` 可**分段独立更新**（先读旧文件、替换对应段、整文件重写），任何硬校验失败都不产生新文件，旧文件 mtime 不变。***[CR-07]–[CR-10] 受理前，分段结构只是工具内部模型；对下游仍输出 v1 扁平 + 前缀命名。***
 
 ### 2.9 校准前后验收阈值
 
@@ -218,6 +288,19 @@ flowchart TD
 | 映射/朝向 | — | 4 方位峰位一致，误差 ≤ 1 采样 | 任一方向失败 ⇒ `E_CHMAP` |
 | 削波 | — | 0 帧 | 任意削波 ⇒ 失败 |
 | 拟合可复现 | — | 同输入重跑，`gain_db` 差 ≤ 0.02 dB、`delay` 差 ≤ 0.005 采样 | 超出 ⇒ 失败 |
+
+#### 2.9.1 L2 拒绝门限（**校准不得掩盖器件缺陷**）
+
+| 门限 | 建议值 | 依据 | 触发后果 |
+| --- | --- | --- | --- |
+| 绝对增益修正 `max\|gain_db\|` | **≤ 3.0 dB** | 数字 MEMS 品类灵敏度容差常见 ±1 dB [典型器件-假设]；3 dB = 3 倍容差，超出说明器件或焊装已超规格，而非"可修正偏差" | **退板**：不签发 `calib`，报告 `verdict=REJECT_BOARD` |
+| 绝对延迟修正 `max\|delay_samples\|` | **≤ 0.25 采样**（`R1`：15.6 µs）| 装配路径差在 1 mm 内约 3 µs（≈0.05 采样），0.25 采样已 5 倍余量；超过即几何/装配缺陷 [物理] | 同上 |
+| 单频带 EQ 修正 `max\|eq_bands.gain_db\|` | **≤ 6.0 dB** | 通道间频响差 > 6 dB 属"坏通道"量级（正常器件 1–3 dB [典型器件-假设]）；更大值用 EQ 拉平会同时抬高该通道噪声与失真 | 同上 |
+| WNG 下降 | **≤ 3.0 dB**（校准前 vs 校准后）| EQ/增益修正会牺牲白噪声增益；> 3 dB 说明在用"阵列性能"换"通道一致性" [物理] | 同上 |
+| 修正后残差 | 仍须满足 2.9 目标列 | 保证"修正有效"而非"修正掩盖" | 不达标按 2.9 处理 |
+
+> **互锁规则**：任一通道 `device.bin = reject` ⇒ **L2 不执行**（连采集都拒绝）；L0 通过但 L2 修正超限 ⇒ **退板**，禁止"用 L2 的 EQ 把 L0 判弱的通道拉平后算通过"。
+> **依据等级**：`[物理]` 为可推导；`[典型器件-假设]` 为品类经验值，**需以具体器件数据手册与产线实测替换**，替换后本表升版。
 
 > **阈值已定稿（架构师 2026-12-18 决策）**：数值不改，改为**两阶段生效**——
 > 1. **WARN 期**：P01 实采完成前，全部检查以 WARN 记录（`verdict` 可为 `PASS`/`WARN`，`enforcement=WARN`），**不阻断签发 `calib`**；
@@ -235,6 +318,7 @@ flowchart TD
 | 5 | 设备错误（打不开、通道数不符、旁路回读失败）| 不写，报 `E_DEVICE` |
 | 6 | 契约不匹配（`fs`/`channel_map`/`calib_id` 冲突）| 不写，报 `E_FS`/`E_CHMAP`/`E_CALIB` |
 | 7 | 环境不合格（SNR < 20 dB、削波、RT60 > 0.4 s）| 不写，报 `E_SNR`/`E_ROOM` |
+| **8** | **器件/装配拒收**（L0 `reject`，或 L2 修正超 2.9.1 门限）| 不写，报告 `verdict=REJECT_DEVICE` / `REJECT_BOARD` |
 
 > `E_DEVICE`/`E_GEOMETRY`/`E_SNR`/`E_ROOM` 是**工具内码**，不进入运行时错误码表（运行时不关心校准环境），不加到 `AudioFrame` 契约。
 
@@ -256,6 +340,9 @@ flowchart TD
 | 拟合 | `fit.channels[]`（`gain_db`/`delay_samples`/`eq_bands`）| dB / 采样 / dB | 与 `calib.channels` 同值 |
 | | `fit.reference` | enum | `array_mean`（本设计固定）|
 | | `fit.residual_gain_db` / `fit.residual_delay_samples` | dB / 采样 | 拟合残差 |
+| 筛选（L0）| `screening.verdict` / `screening.bins[]` / `screening.pairing[]` / `screening.reject_reasons[]` | enum / — / — / string[] | **筛选结论，不是校准**（2.13）|
+| L1 | `l1.method` / `l1.repeat[3]` / `l1.repeatability_db` / `l1.repeatability_deg` | enum / — / dB / ° | 电学精度与重复性证据（2.14）|
+| 分段 | `calib_schema`（`1.x`/`2.0`）/ `segments[]` | — | 本次签发采用的结构；降级模式记 `1.x` |
 | 自噪声 | `self_noise.measured_dbov[]` / `self_noise.declared_dbov` / `self_noise.delta_db` | dBov / dBov / dB | 与 `MAD` #31 比对 |
 | 验收 | `checks[]`（`rule`/`expected`/`actual`/`pass`）| — | 逐条对应 2.9 表 |
 | | `verdict` | enum | `PASS` / `WARN` / `FAIL` |
@@ -291,6 +378,73 @@ flowchart TD
 ```
 
 ---
+
+### 2.13 L0 器件筛选（**不是校准**）
+
+L0 只做三件事：**判死、分箱、配对**。它不产生任何修正量，因此不能写进 `array` 段、也不能替代 L1/L2。
+
+#### 2.13.1 测量项与判定档
+
+| 项 | 条件 | 通过 | 判弱 | 判死 | 依据 |
+| --- | --- | --- | --- | --- | --- |
+| 1 kHz 灵敏度 | 94 dB SPL、1 kHz 单音，消声箱或耦合腔，SNR ≥ 40 dB，3 次取中位 | `\|Δ\| ≤ 1.0 dB` | `1.0 < \|Δ\| ≤ 3.0 dB` | `\|Δ\| > 3.0 dB` | 数字 MEMS 品类灵敏度容差常见 ±1 dB [典型器件-假设]；3 dB = 3 倍容差，属超规格 |
+| 极性 | 正压脉冲或 100 Hz 低频正弦，看首个半周符号 | 正压 → 正样本 | — | 反相 | [物理] 反相无法用增益/延迟修正，只能换件 |
+| THD | 94 dB SPL、1 kHz，THD+N | ≤ 0.5% | 0.5%–1.0% | > 1.0% | 语音增强对 THD 不敏感，但 >1% 常伴随器件损伤或焊接虚接 [假设] |
+| 自噪声 | 静音 10 s，dBov（A 计权可选）| ≤ 阵列中位数 + 3 dB | +3 ~ +6 dB | > +6 dB | 用**同批中位数**作参考，避免依赖不可得的绝对规格 [假设] |
+| 频响抽检（可选）| 1 kHz vs 4 kHz 灵敏度差 | ≤ 3 dB | 3–6 dB | > 6 dB | 与 2.9.1 的 EQ 上限 6 dB 对齐，保证"L0 放过的通道 L2 也修得回来" |
+
+#### 2.13.2 灵敏度分箱
+
+| 箱 | 偏差范围 | 允许用途 |
+| --- | --- | --- |
+| **A** | `\|Δ\| ≤ 1.0 dB` | 任意几何，含 DMA / 近场 |
+| **B** | `1.0 < \|Δ\| ≤ 2.0 dB` | 非 DMA；DMA 需成对同箱（见 2.13.3）|
+| **C** | `2.0 < \|Δ\| ≤ 3.0 dB` | 仅非空间角色（如参考通道、单通道后处理）|
+| **reject** | `\|Δ\| > 3.0 dB` | 不可入阵 |
+
+**箱宽 1 dB 的依据**：① 与品类灵敏度容差（±1 dB）同宽，"同箱"≈"同规格" [典型器件-假设]；② L0 的测量不确定度约 0.3 dB（2.14），1 dB ≈ 3× 不确定度，保证**分箱可复现**；箱宽 ≤ 0.5 dB 会被不确定度吞掉，同一器件两次筛选可能落不同箱。
+
+#### 2.13.3 相位配对规则（仅 DMA 与强匹配类几何需要）
+
+| 判据 | 阈值 | 依据 |
+| --- | --- | --- |
+| 增益差 `\|Δg\|` | ≤ 0.30 dB | [物理] 一阶差分的理论零陷深度 ≈ `20·log10(1/\|1 − g·e^{jφ}\|)`；`Δg = 0.3 dB` ⇒ ≈ 29 dB，`Δg = 1 dB` ⇒ ≈ 18 dB |
+| 相位差 `\|Δφ\| @1 kHz` | ≤ 2.0°（`R1` 折算 ≈ 0.089 采样）| 同上；`Δφ = 2°` ⇒ ≈ 29 dB；与 0.3 dB 叠加的最坏组合 ≈ 26 dB |
+| 组合门槛 | 理论零陷 ≥ **25 dB** | 取组合最坏 26 dB 再留 1 dB 余量；`device.pairing[].null_depth_db` 必须由实测 `Δg/Δφ` **复算**并写入，不填理论值 |
+| 不满足时 | 该对**禁止用于 DMA**；若 profile 只允许 DMA，则整个器件 `reject` | 差分指向性完全依赖匹配，失配后无法用 L2 补救（2.9.1 的 gain 门限只管单通道绝对值）|
+
+#### 2.13.4 输出与结论
+
+筛选报告必含：`screening_id`、`device.serial`/批次、`n_channels`、逐通道 `{sensitivity, delta_db, bin, polarity, thd_pct, self_noise_dbov}`、`bin_histogram`、`pairing[]`、`reject_reasons[]`、`method`、`env`、`verdict`。
+
+| `verdict` | 定义 |
+| --- | --- |
+| `pass` | 无 reject 理由；全部通道 ∈ {A, B}；若几何为 DMA，配对全部达标 |
+| `weak` | 无 reject 理由，但存在 C 箱或 weak 项；仅允许非空间配置，报告须标注 `restricted_use=true` |
+| `reject` | 任一通道触发判死；或 DMA 几何下配对不达标 |
+
+### 2.14 L1 单通道电学校准
+
+| 项 | 要求 |
+| --- | --- |
+| 激励 | **主**：耦合腔（coupler）+ 1 kHz 94 dB SPL 单音；**辅**：活塞发声器 250 Hz 124 dB，仅用于锚定绝对灵敏度（[典型器件-假设]：常见活塞发声器为 250 Hz/124 dB，具体以本机铭牌为准）|
+| 测量量 | 逐通道**增益**（dBFS@94 dB SPL）、**相位**（1 kHz，相对参考通道）、**自噪声**（静音 10 s，dBov）|
+| 环境 | 20–26 ℃、30–70% RH、本底 < 25 dB(A)、每次重夹紧、每通道 3 次重复 |
+| 精度（目标，k=2）| 增益 ±0.15 dB；相位 ±0.5°；自噪声 ±0.5 dB |
+| 可重复性（3 次极差）| 增益 ≤ 0.10 dB；相位 ≤ 0.3°；自噪声 ≤ 0.4 dB |
+| 不确定度链 | 声校准器允差 Class 1 ≈ ±0.3 dB / Class 2 ≈ ±0.5 dB（[标准 IEC 60942]，**现行版允差需复核 [待核]**）+ 耦合腔耦合损失 ±0.2 dB [假设] + 重复性 0.1 dB ⇒ 合成 ≈ 0.4 dB（覆盖 2.13 的 0.3 dB 假设，方向自洽）|
+| 输出 | `device` 段（`method=coupler_1khz` / `pistonphone_250hz`）；`l1.repeat[3]` 与重复性写入报告 |
+| 与 L0 的关系 | L1 是 L0 的**精确复核**（绝对量、声学耦合）；但**L1 不做二次裁定**：判死只看 L0 阈值，避免"L1 测得更好就放行" |
+
+### 2.15 L2 成阵声学校准（= `full`）的执行前置与拒绝策略
+
+| 环节 | 规则 |
+| --- | --- |
+| 前置 | L0 `verdict ≠ reject`（硬门禁）；L1 已完成且 `fs` 一致；通道映射已脉冲校验；环境达标（2.5）|
+| 测量 | 即 2.2 的 `full`：4 测点（0/90/180/270°）+ 静音 30 s + 3 次重复 |
+| 拒绝 | 2.9.1 的四条门限；`array.fit.rejection_threshold_hit = true` ⇒ **退板**（`REJECT_BOARD`），**不写 `calib`** |
+| 退板后 | 更换可疑通道（L0 C/reject 箱）→ 重装 → 重做 L1 + L2；**禁止**加大 EQ、放宽阈值、手工删通道后"算通过" |
+| 与 `quick` | `quick` 同样受 2.9.1 约束（门限一致），差别只是 2 测点、无自噪声段；`quick` 的修正量若超限，同样退板 |
 
 ## 3. 模拟设备 profile `VD-1`
 
@@ -398,6 +552,29 @@ flowchart TD
 
 ---
 
+### 3.8 在 `VD-1` 上验证筛选 / 分箱 / 拒绝（合成失配注入）
+
+注入向量以 `inject/*.json` 描述（逐通道 `gain_db` / `delay_samples` / `polarity` / `thd_pct` / `self_noise_dbov` / `eq_tilt_db`），由仿真器在**声源侧**施加，使 L0/L1/L2 看到的是"器件行为"而非"校准结果"。
+
+| 向量 | 注入 | 期望 L0 | 期望 L2 | 期望 `calib` / 退出码 | 判据 |
+| --- | --- | --- | --- | --- | --- |
+| TV-01 | 无 | 全 A，`verdict=pass` | 修正 ≈ 0（≤0.01 dB / ≤0.005 采样）| 签发；0 | 与 AC-05 一致 |
+| TV-02 | `mic1 gain=+0.8 dB` | `bin=B`，pass | 修正 0.8 dB | 签发；0（WARN）| `bin` 复算一致（CVA-02）|
+| TV-03 | `mic1 gain=+2.5 dB` | `bin=C`，`verdict=weak` | 修正 2.5 dB | 签发但 `restricted_use=true`；2 | 非 DMA profile 才允许 |
+| TV-04 | `mic1 gain=+3.5 dB` | `bin=reject` | **不执行** | 不签发；**8** | `REJECT_DEVICE`；L1/L2 均不得启动 |
+| TV-05 | `mic2 polarity=inverted` | `reject`（极性）| 不执行 | 不签发；8 | 报 `polarity_inverted` |
+| TV-06 | `mic1 thd=1.5%` | `reject`（THD）| 不执行 | 不签发；8 | 报 `thd_exceeded` |
+| TV-07 | `mic3 self_noise=+8 dB` | `reject`（自噪声）| 不执行 | 不签发；8 | 报 `self_noise_exceeded` |
+| TV-08 | 配对两通道 `Δφ=30°@1 kHz` | `pass`（bin 不变）但 **pairing fail** | 不执行（DMA profile）| 不签发；8 | 报 `pairing_failed`；非 DMA 时降为 `weak` |
+| TV-09 | `mic0 delay=0.4 采样`（装配误差，L0 全 A）| **pass** | 修正 0.4 > 0.25 ⇒ **退板** | 不签发；8 | `REJECT_BOARD`；证明"L0 通过 ≠ L2 可修" |
+| TV-10 | `mic1 4 kHz 衰减 8 dB` | `reject`（频响抽检 >6 dB）| 不执行 | 不签发；8 | 报 `fr_out_of_range` |
+| TV-11 | 两通道 `+2.5 dB`、其余 0 | `weak`；DMA profile ⇒ `reject` | 视上一条 | weak：签发 restricted（2）；DMA：8 | 混合档位的裁决顺序：**reject 优先于 weak** |
+| TV-12 | `mic1 gain=+3.0 dB`（恰在门限）| `bin=C`（≤3.0 不判死）| 修正 3.0 = 门限 ⇒ 允许但 WARN | 签发；2 | 明确边界语义：门限一律取 **≤** |
+
+**向量组判据**：① 每个向量单次运行内完成，`screening.verdict`/`bin`/`pairing` 与上表逐格一致；② 同一向量重跑 20 次结论完全一致（阈值无抖动）；③ TV-09 与 TV-04 必须分别命中"L2 退板"与"L0 拒收"两条不同路径，**不得合并为一个错误码**；④ 所有拒收向量的产物目录中**不存在**新 `calib` 文件。
+
+---
+
 ## 4. 第一阶段可执行验收用例
 
 | 编号 | 前置 | 步骤 | 通过判据 | 失败判据 |
@@ -416,8 +593,18 @@ flowchart TD
 | **AC-11** | `calib.mapping` 与 `MAD.channel_map` 不一致 | 加载 | 报 `E_CHMAP`，不进入实时 | 加载成功 |
 | **AC-12** | `VD-1` 报告 | 检查结论措辞 | `residual_risks` 含 3.5 移交清单的三项（时钟漂移/自噪声/失配）并各带 H 编号；无"产品可达 X"类断言 | 缺项或出现产品性能断言 |
 | **AC-13** | `mical fit` 重跑同一批 WAV | 与已写 `calib` 比对 | `gain` 差 ≤ 0.02 dB、`delay` 差 ≤ 0.005 采样 | 超出（说明拟合不可复现）|
+| **AC-15** | `VD-1` L0，注入 TV-01/02/03/12 | 查筛选报告 | `bin` 与 2.13.2 逐格一致；`bin` 可由 `delta_db` 复算（CVA-02）| 落错箱或无法复算 |
+| **AC-16** | TV-05（反相） | 跑 L0 | `verdict=reject`，`reject_reasons` 含 `polarity_inverted`；不签发 | 放行或只告警 |
+| **AC-17** | TV-06（THD 1.5%）/ TV-07（自噪声 +8 dB）| 跑 L0 | 分别报 `thd_exceeded` / `self_noise_exceeded`；退出码 8 | 放行 |
+| **AC-18** | `VD-1` L1，3 次重复 | 查 `l1.repeatability_*` | 极差 ≤ 0.10 dB / 0.3°；不确定度 ≤ 0.15 dB（k=2）| 超限（说明流程不可重复）|
+| **AC-19** | 同一 `VD-1` 先 L0 后 L1 | 比对同通道灵敏度 | `\|L0 − L1\| ≤ 0.30 dB`（L1 更准，差异应落在 L0 不确定度内）| > 0.5 dB（说明某一层实现有误）|
+| **AC-20** | TV-09（延迟 0.4 采样，L0 全 A）| 跑 L2 | 退板：`rejection_threshold_hit=true`、`verdict=REJECT_BOARD`、退出码 8、**不写 `calib`** | 写入或自动截断到 0.25 |
+| **AC-21** | TV-04（+3.5 dB）| 跑 `--layer l2` | 前置门禁拒绝，L1/L2 均未启动（日志无 measure 阶段）| 启动采集 |
+| **AC-22** | TV-01…TV-12 全组 | 批量跑 | 12 个向量结论与 3.8 表逐格一致；重跑 20 次一致 | 任一格不符或抖动 |
+| **AC-23** | 同时输出 `--emit 1` 与 `--emit 2` | 校验两版 | `2.0` 通过 `CVA-01…08`；`1.x` 扁平结构可通过旧解析且字段值等值映射 | 任一版校验失败或值不等 |
+| **AC-24** | 边界值 3.0 dB / 0.25 采样 / 6.0 dB | 跑 L0→L2 | 取 `≤` 语义：恰好等于门限时**允许**并标 WARN；超 0.01 即退板 | 边界判定翻转 |
 
-**门禁（v1.1 重写）**：本期校准工具验收 = **AC-01…AC-13 在 `VD-1` 上全部通过**，结论为"**模拟设备验证通过（校准工具与契约链路）**"。原 AC-14（真机 `none` vs `full`）**已移出本阶段**，转入 §4.1 的 `H-BL1`——**不作为本期验收项，也不作为否决项**。唯一的措辞约束：在 `H-BL1` 完成前**不得对外声称"校准工具已通过真机验收"**，只能声称"模拟设备验证通过"，并附 `device_class=simulated`。
+**门禁（v2.0 更新）**：本期验收 = **AC-01…AC-13 与 AC-15…AC-24 在 `VD-1` 上全部通过**，结论为"**模拟设备验证通过（校准工具与契约链路）**"。原 AC-14（真机 `none` vs `full`）**已移出本阶段**，转入 §4.1 的 `H-BL1`——**不作为本期验收项，也不作为否决项**。唯一的措辞约束：在 `H-BL1` 完成前**不得对外声称"校准工具已通过真机验收"**，只能声称"模拟设备验证通过"，并附 `device_class=simulated`。
 
 **验收记录（必填留痕）**
 
@@ -452,7 +639,12 @@ flowchart TD
 | **CR-05** | `calib.mapping_method`：enum `pulse`/`assumed`（可选）| `mapping_verified=true` 目前不区分"实测"与"推断"，`VD-1` 只能 assumed | 报告 `checks[]` 记录方法 | `calib` 可选字段 |
 | **CR-06** | `calib.asd_ref` → `calib.mad_ref`（命名收敛）| D-01 后生效 schema 已是 `MAD`，旧名残留会造成第二次漂移 | 保留 `asd_ref` 作为历史名，读取端兼容 | 字段改名，需 CT-6 一次性处理 |
 
-> 六条均为**可选字段或命名收敛**，不改变 `AudioFrame`/`DoaResult`，不改变现有校验规则编号；任何一条被拒都不会阻塞本设计的落地（各有降级方案）。
+| **CR-07** | 新增 `calib.device` 段（object；`schema_version="2.0"` 时必填）| L0/L1 结论随器件走、与装配无关，必须能独立更新与复用 | 降级：v1 扁平 + `device_*` 前缀字段；筛选结论只进报告 | **结构变更**（不向后兼容）|
+| **CR-08** | 新增 `calib.array` 段，承载 v1 的 `channels[]`/`mapping`/`geometry`/`directivity` | 成阵级事实随装配走；换板/重装只重做 L2 | 降级：v1 扁平 + `array_*` 前缀 | **结构变更** |
+| **CR-09** | 新增顶层 `calib.schema_version`（`"2.0"`），读取端按版本分派 | 双格式共存必须有可判别的版本号，否则只能靠命名约定 | 降级：`calib_id` 命名约定（`-v2-`），脆弱但可过渡 | 顶层字段新增 |
+| **CR-10** | `calib.array.fit{max_abs_gain_db, max_abs_delay_samples, max_abs_eq_db, rejection_threshold_hit}`（退板留痕）| 审计需证明"该板是否曾触发 2.9.1 门限"，只写报告不足以随 `calib` 流转 | 降级：只写报告，`calib` 不承载 | `calib` 可选子对象 |
+
+> **十条的关系**：CR-01…06 为**可选字段/命名收敛**，不改变 `AudioFrame`/`DoaResult`，不改变现有校验规则编号，任何一条被拒都不阻塞落地（各有降级方案）。**CR-07…10 不同**：它们改变 `calib` 的**结构**（分段），属于不向后兼容的变更，需总纲优先裁定；**受理前生效结构仍是 v1**，工具以 `--emit 1|2` 双格式输出，`1|` 为真值、`2` 为前瞻。
 
 ---
 
@@ -466,7 +658,11 @@ flowchart TD
 | 4 | 自噪声需静音环境，产线难满足 | 自噪声项常缺失 | `unreliable` 标注 + 允许跳过但不得填猜测值 |
 | 5 | `eq_bands` 到 7.2 kHz，但空间验证只到 3.41 kHz | 易把"高频 EQ 好"误当"空间性能好" | 报告分列"EQ 带宽"与"空间验证带宽" |
 | 6 | 阈值（2.9）数值未经真机确认 | 冻结值可能过严/过松 | **已定稿**：先以 `WARN` 跑两轮不阻断签发，P01 实采后冻结为 `ENFORCE`；WARN 期不得出厂（见 2.9）|
-| 7 | 拆装后 `calib` 失效判定依赖"结构指纹" | 指纹定义未定 | 先用固件版本 + 序列号 + 人工确认三方判定 |
+| 7 | 拆装后 `calib` 失效判定依赖"结构指纹" | 指纹定义未定 | v2.0 用 `array.assembly_id`（外壳批次 + 装配日期 + 工位）承接；字段未受理前用命名约定 |
+| 8 | L0 分箱依赖测量不确定度（≈0.3 dB）| 同一器件两次筛选落不同箱 | 箱宽取 1 dB ≈ 3× 不确定度；同批用**中位数**作参考；L0 环境要求与 L1 同级 |
+| 9 | L1 耦合腔腔体不一致（多工位/多腔体）| 器件间增益不可比，分箱失效 | 固定腔体型号并记录 `coupler_id`；每班用同一校准器锚定；`method` 必填 |
+| 10 | `calib` 分段未受理（[CR-07]–[CR-10] 待裁）| 工具内部模型与生效 schema 不一致 | 双格式输出 `--emit 1\|2` + AC-23 等值映射测试；受理前以 v1 为准 |
+| 11 | L2 拒绝门限过严导致产线退板率偏高 | 误退好板 | 门限先随 `enforcement=WARN` 观测（2.9），P01 实采后与产线共同冻结 |
 
 ---
 
@@ -475,7 +671,7 @@ flowchart TD
 | 主文档（v0.7）章节 | 本文关系 |
 | --- | --- |
 | §3.4 标定流程（通用模板 + `R1` 实例）| 本文是其**工程化落地**：测点/频带/判据一致，新增"场景化 + 报告 + 原子写 + 验收阈值" |
-| §5.4 `calib.json v1` | 本文**只消费**，不修改；新增需求全部转 [CR-01/02/03/05/06] |
+| §5.4 `calib.json v1` | 本文**只消费**，不修改；新增需求转 [CR-01/02/03/05/06]，**分段结构（`device`/`array`）转 [CR-07]–[CR-10]**。受理前主文档 v0.7 不需改动，但 CT-6 修订时需按 2.8 的目标结构同步 |
 | §5.2 / §5.3 契约 | 完全沿用；`VD-1` 走同一校验器，不新增字段（`device_class` 走报告 + [CR-04]）|
 | §6.2 验证矩阵（V01–V12d）| 本文的 AC 用例是**校准/模拟设备**专用补充，不改动 V 组编号（V 号碰撞问题见 M-03，待总纲统一）|
 | §6.6.2 端侧预算 | 不受影响（校准工具在主机侧运行，不进入端侧）|
@@ -487,6 +683,7 @@ flowchart TD
 
 | 版本 | 变更 | 依据 |
 | --- | --- | --- |
+| **v2.0** | 三层体系落地：① 新增 **L0 器件筛选**（2.13：1 kHz 灵敏度/极性/THD/自噪声、1 dB 分箱 A/B/C/reject、DMA 配对 0.3 dB·2°，每条给依据与依据等级）；② 新增 **L1 单通道电学校准**（2.14：耦合腔/活塞发声器、精度 ±0.15 dB/±0.5°、重复性 ≤0.10 dB/0.3°、不确定度链）；③ **L2 = full** 补 4 条拒绝门限（2.9.1：3.0 dB / 0.25 采样 / 6 dB / WNG 3 dB，超限退板、禁止用校准掩盖缺陷）；④ `calib` 分 `device`/`array` 两段 + `CVA-01…08` 校验（2.8），按治理列为 [CR-07]–[CR-10] 变更请求（含降级方案）；⑤ `VD-1` 合成失配注入 TV-01…TV-12 验证筛选/分箱/拒绝（3.8）；⑥ AC 扩至 AC-15…AC-24，门禁改为 AC-01…13 + AC-15…24 | 用户 2026-12-18：三层都做；阈值/箱宽/配对须给依据；`calib` 分段按 CR 治理、受理前不生效且有降级 |
 | **v1.1** | 范围边界定稿：① 时钟漂移/自噪声/失配由"`VD-1` 的局限"改写为"**不在本期范围，硬件阶段单独排期**"（3.4 矩阵与 3.5 清单改为范围声明 + 移交，非否决）；② 原 AC-14 移出本阶段、列入 `H-BL1`，本期验收 = AC-01…AC-13 全在 `VD-1` 上完成（§4 门禁重写）；③ 新增 3.7 `VD-1`→真机基线对比方法（只换 `device_class`，C1–C10 容差与 `portable` 判定）；④ 保留 `device_class=simulated` 标注与"模拟设备验证通过"记录 | 用户 2026-12-18 明确边界：硬件风险不在本期范围、真机对比列入 backlog；其余判定项保留 |
 | **v1.0** | 首版编号即定稿：§2.9 阈值改为"WARN 两轮 → P01 冻结 ENFORCE"，§2.11 增 `enforcement` 标注，§2.2/风险 3 明确"`quick` 仅抽检、出厂必须 `full`、G3 前不重开门禁"，§4 保留 AC-14 门禁 | 系统架构师 2026-12-18 定稿两条：① 阈值先 WARN 跑两轮、P01 实采后冻结，报告须标 WARN/ENFORCE，WARN 期不得出厂；② 出厂仍必须 `full`，`quick` 只抽检，当前无产线节拍约束，G3 前不重开门禁；AC-14 未过不得声称验收 |
 
