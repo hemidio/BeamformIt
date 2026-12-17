@@ -1,145 +1,239 @@
-# T-A04 验证矩阵会签意见（音频系统侧）
+# T-A04 验证矩阵会签意见（音频系统侧）· 正式
 
-**会签对象**：`ma-plan/MATRIX/validation-matrix.md`、`thresholds.yaml`（86 键）、`validate_matrix.py`（十项校验）
-**指定版本**：分支 `g0/t-a04`，commit `0cb254b`
-**审查人**：音频系统架构师｜日期：2026-12-18
-**审查方式**：只读；未修改仓库、未 commit、未 push
+**会签对象**：`ma-plan/MATRIX/validation-matrix.md`、`thresholds.yaml`、`validate_matrix.py`
+**版本依据**：三份文件落盘于 `/trae/shared/agv2_e990c938…/project-plan/MATRIX/`，md5 与指定值**逐一吻合**：
 
----
+| 文件 | 实际 md5 | 与指定值 |
+| --- | --- | --- |
+| `validation-matrix.md` | `6892357ed387245c3c00c1faa3c1dee9` | ✅ 一致 |
+| `thresholds.yaml` | `c297a4bf0bc258bc9fa5d273bc573e45` | ✅ 一致 |
+| `validate_matrix.py` | `bf9bdbfdf90bf350152fae16599762ed` | ✅ 一致 |
 
-## 1. 结论
-
-**不同意会签（BLOCKED · 证据不可得）。**
-
-这不是对矩阵内容的否决——**是我拿不到被审查物**。用户说明"仓库位置未告知"，我按要求在**已挂载的 10 个仓库**中定位该分支与 commit，全部未命中；共享盘与上传目录也没有这三个文件。**在没有文件的情况下签署任何结论（同意/有条件同意/不同意内容）都是伪造证据**，故终止审查并登记阻断。
-
-阻塞解除后（挂载含 `g0/t-a04@0cb254b` 的仓库），我可在**约 2 小时内**出具正式会签：核对项与判定依据已在第 4 节备好，只差文件。
+**审查人**：音频系统架构师｜2026-12-18｜**审查方式**：只读。三份文件已复制至 `/tmp/t-a04` 执行，违例构造在 `/tmp/tb1…tb5`；**共享盘 md5 复核后未变**，未 commit、未 push。
 
 ---
 
-## 2. 取证记录（可复现）
+## 1. 结论：**有条件同意**
 
-### 2.1 十仓逐仓检索
+矩阵的**结构、计数、单位纪律、非法行设计**均达标，`validate_matrix.py` 实测 **exit 0**；反向校验对 5 类违例中的 **4 类**成功拦截。但存在 **1 处"必须被拒绝"落空**（N03）、**1 处 V 号错配**（N02）、**2 处校验器覆盖漏洞**，且有 **2 条 V 规则完全无用例**。
 
-命令：对 `/workspace/*/` 下每个含 `.git` 的仓执行
-`git for-each-ref --format='%(refname:short)'`、`git cat-file -e 0cb254b^{commit}`、`git ls-tree -r --name-only HEAD | grep -c '^ma-plan/'`
+**放行条件**：M1–M5 修正后复跑 `python3 validate_matrix.py` 取得 exit 0 并回传新 md5，本意见自动转为"同意"。**M1 未修前不得以 P15 作为回归门禁**——它当前对 N03 无法证明"会被拒绝"。
 
-| 仓库 | 分支（全部） | `0cb254b` | `ma-plan/` 路径数 |
+---
+
+## 2. 取证：实跑结果
+
+```
+$ python3 validate_matrix.py            # /tmp/t-a04（原始副本）
+[PASS] MATRIX-001 校验通过
+EXIT=0
+```
+
+**反向验证（5 类违例，逐类独立构造）**
+
+| # | 构造 | 期望 | 实测 | 判定 |
+| --- | --- | --- | --- | --- |
+| tb1 | P07 类别「冒烟」→「必测」 | 类别计数失败 | `[FAIL] 类别计数不符：{'必测': 8, '冒烟': 15, '非法': 1} ≠ {'必测': 7, '冒烟': 16, '非法': 1}` | ✅ 拦截 |
+| tb2 | 删 `profiles.P01.keys.d_snr_gain_min_db` 的 `source` | source 缺失失败 | `[FAIL] profiles.P01.d_snr_gain_min_db：缺少字段 source` | ✅ 拦截 |
+| tb3 | 表格单元格写「延迟 40 ms」（同行有 ⟨P07⟩） | 裸数字失败 | `[PASS]` | ❌ **漏拦** |
+| tb4 | N05 的 V 号改为 `—` | 非法行缺 V 号失败 | `[FAIL] 非法用例 N05：缺少 V 号映射` | ✅ 拦截 |
+| tb5 | N08 改名 N09 | 非法用例集合失败 | `[FAIL] 非法用例应恰为 BASE + N01–N08；实际 [… 'N09']` | ✅ 拦截 |
+
+**十项校验的实际覆盖**（`validate_matrix.py` L353–L540）
+
+| 项 | 内容 | 实现 | 判定 |
 | --- | --- | --- | --- |
-| beamformers-x2x5s6jf | `master`, `trae/agent-8cdf0142…`, `origin/master` | ❌ Not a valid object name | 0 |
-| beamforming_2-kvnyo7hb | `master`, `trae/agent-35d3e91f…`, `origin/master` | ❌ | 0 |
-| Beamforming-for-speech-enhancement-o6hdtmkk | `master`, `trae/agent-5290dad1…`, `origin/master` | ❌ | 0 |
-| beamforming-y3ob390o | `master`, `trae/agent-4591b443…`, `origin/master` | ❌ | 0 |
-| BeamformIt-tawrfxdn | `master`, `trae/agent-2cec3c07…`, `origin/master` | ❌ | 0 |
-| BF-design-with-DL-xc0csmrs | `master`, `trae/agent-92d2208b…`, `origin/master` | ❌ | 0 |
-| Hearur-aky60jh4 | `main`, `trae/agent-70e761ca…`, `origin/main`, `plan-v1.0` | ❌ | 0 |
-| pyroomacoustics-e9ogka92 | `master`, `trae/agent-3a07263d…`, `origin/master` | ❌ | 0 |
-| Sound_Localization_Algorithms-q3z5mrxx | `master`, `trae/agent-2489e9b7…`, `origin/master` | ❌ | 0 |
-| usb_4_mic_array-xzmxofgg | `master`, `trae/agent-70432887…`, `origin/master` | ❌ | 0 |
+| ① | 24 行计数 | L266+ | ✅ |
+| ② | P01–P24 唯一、无缺号 | L266+ | ✅ |
+| ③ | 类别 7/16/1 | L266+ | ✅（tb1 证实）|
+| ④ | 数值单元格须带**同号** ⟨Pxx⟩ | L298–L320 | ⚠️ 仅"单元格内**存在**一个同号 tag"，不要求每个数字都被 tag 覆盖 → tb3 漏拦 |
+| ⑤ | 全文无裸数字 | `check_no_bare_numbers` L375，L384 `if TAG_RE.search(line): continue` | ⚠️ **行级**跳过（整行含任一 ⟨Pxx⟩ 即整行免检）→ 与 ④ 同源 |
+| ⑥ | 非法行 = BASE+N01–N08 且逐条有 V 号 | `check_illegal_cases` L353 | ✅（tb4/tb5 证实）|
+| ⑦ | YAML 可解析、无重复键 | L540 附近 | ✅ |
+| ⑧ | 每键有 `source` 与 `scope` | `check_entry` L396 | ⚠️ `require_scope=False`（L471 对 `profiles.*`）——**50 个 profiles 键实际无 `scope` 仍 PASS** |
+| ⑨ | A-13/A-14 带 `[假定]` | L396+ | ✅ |
+| ⑩ | 矩阵 ↔ YAML 的 profile/类别一致 | `check_cross_reference` L496 | ✅（tb3 首轮曾因改坏 `profile_id` 被此检拦下，反向证明有效）|
 
-**结论**：10 仓均为**上游算法库克隆**（`origin` 分别指向 `github.com/hemidio/{beamformers, beamforming_2, Beamforming-for-speech-enhancement, beamforming, BeamformIt, BF-design-with-DL, Hearur, pyroomacoustics, Sound_Localization_Algorithms, usb_4_mic_array}`），**没有一个是项目计划仓**。`g0/t-a04` 与 `0cb254b` 不存在于任何一个仓。
-
-### 2.2 共享盘与上传目录
-
-| 检索 | 结果 |
-| --- | --- |
-| `find /trae/shared -iname "*matrix*" -o -iname "*thresholds*"` | 0 命中 |
-| `find /trae/shared -type d -name "ma-plan"` | 0 命中 |
-| `ls /workspace/.uploads` | 空 |
-| `grep -rl "T-A04" /trae/shared` | 3 命中，**均为计划文档提及**（见 2.3），无矩阵本体 |
-
-### 2.3 现存可用的旁证（这些我能读到，但不能替代被审查物）
-
-| 文件 | 位置 | 内容 |
-| --- | --- | --- |
-| `overall-plan.md` | `/trae/shared/agv2_e990c938…/project-plan/overall-plan.md` **L1332** | T-A04 定义：「验证矩阵与门槛文件 `thresholds.yaml`……产物 `MATRIX/validation-matrix.md`；**24 行**；必测/冒烟/非法划分三方签署」 |
-| 同上 **L2154** | — | 「T-A04（**22→24 行**）」——说明行数曾变更，24 是现行值 |
-| `REG/derived-recheck/P08.md` | `…/agv2_48e73451…/REG/derived-recheck/P08.md` **L262** | 「影响面：……**T-A04 验证矩阵的"必测"划分**；若照 V08 执行，**P08 的全部 L3/L4 门禁失效**」 |
+**小结**：十项中 **7 项有效、2 项有漏洞（④⑤同源）、1 项部分实现（⑧）**。
 
 ---
 
-## 3. 缺失物清单（解除阻塞所需）
+## 3. 核对一：7 必测 / 16 冒烟 / 1 非法的划分
 
-| # | 缺失 | 说明 |
-| --- | --- | --- |
-| 1 | 项目计划仓（含 `ma-plan/`）| 当前 10 仓均为上游算法库，无 `ma-plan/` 路径；需把计划仓加入本任务环境 |
-| 2 | 分支 `g0/t-a04` + commit `0cb254b` | 十仓 `cat-file -e` 全部报 `Not a valid object name` |
-| 3 | `ma-plan/MATRIX/validation-matrix.md` | 24 行矩阵本体（含 P15 的 N01–N08 段）|
-| 4 | `thresholds.yaml` | 86 个门槛键（需逐键核 `source`）|
-| 5 | `validate_matrix.py` | 十项校验实现（需实跑取证）|
+### 3.1 计数字面正确
 
----
+`validation-matrix.md` L61 声明"必测 = P01–P06 + P08（七）；冒烟 = P07、P09–P14、P16–P24（十六）；非法 = P15（一）；合计二十四"。逐行核对 L33–L56：**完全一致，24 行无重复、无缺号**。
 
-## 4. 挂载后我将执行的核对清单（判定依据已定，只差证据）
+### 3.2 与我方 V 编号 / P0–P3 分级的逐条比对
 
-### 4.1 7 必测 / 16 冒烟 / 1 非法 的划分（按我方案 v2.3 的口径）
+我方矩阵见 `audio-system-plan.md` **L759–L773**（V01–V12d），最低覆盖要求见 **L755**；矩阵 L107–L122 给了源文档出处。
 
-| 判定维度 | 依据（我方文档）| 判错的表现 |
-| --- | --- | --- |
-| **必测 = P0** | `audio-system-plan.md` v0.7 §6.2 的 P0 纪律；6.3 五条判据（零代码改动、契约自洽、指标不崩、物理可解释、可复现）| 把 P1 或负向用例列为必测 |
-| **冒烟 = 能跑通、不判指标** | §6.3 冒烟定义；P08 类"大 M/低 SNR 仅验证不崩溃" | 把带门限判据的行降为冒烟（会把门禁架空）|
-| **非法 = 必须被拒绝加载** | 总纲 `V01–V21` 的硬拒绝规则 + 我方 `CAL-AC` 拒收族 | "非法"行只告警不拒绝（`R09` 旧坑）；或非法行使用恒真条件（D-13 旧坑）|
+| 矩阵行 | 我方来源 | 我方分级 | 矩阵类别 | 判定 |
+| --- | --- | --- | --- | --- |
+| P01 `uca4-r32-16k` | V03 | P0 | 必测 | ✅ 一致 |
+| P02 `uca4-r32-48k` | （算法侧，无音频行）| — | 必测 | ✅ 可接受（48k UCA 缺口由差异项登记）|
+| P03 `ula4-d46-16k` | V02 | P0 | 必测 | ✅ 一致 |
+| P04 `ula4-48k` | （算法侧）| — | 必测 | ✅ 可接受 |
+| P05 `ula8-d15-48k` | V06 | **P2** | 必测 | ⚠️ **升级**（P2→必测）|
+| P06 `uca6-r50-48k` | （算法侧 C1）| — | 必测 | ✅ 可接受；我方 V05（UCA8 48k，P1）**无对应行**，差异项 D-2 已登记 |
+| P08 `dma3-d10-16k` | V07 + V08 | P2 / P3 | 必测 | ⚠️ **升级**（P2/P3→必测）|
+| P07 `ula2-d20-16k` | V01 | **P0** | 冒烟 | ⚠️ **降级**（P0→冒烟）|
+| P14 `uca6-r40-16k` | V04 | P1 | 冒烟 | ✅ 一致（P1 本就非必测）|
+| P11 `uca4-r32-8k` | V10 | P2 | 冒烟 | ✅ |
+| P12 `ula4-d60-32k` | V11 | P2 | 冒烟 | ✅ |
+| P13 `3d-noncoplanar-16k` | V09 | P2 | 冒烟 | ✅ |
+| P15 `illegal-ula2-d4-48k` | V12b + 总纲 P15 | P0 | 非法 | ✅ 与 2026-12-18 裁定一致（4 mm<5 mm 硬拒绝）|
 
-**已知需警惕的一处**：`P08.md` L262 明确"若照 V08 执行，P08 的全部 L3/L4 门禁失效"——**若矩阵把 P08 划入冒烟，即为错配**，我会按此优先核对。
+**结论：计数正确，但与我方分级有 3 处偏离，需逐一裁示**
 
-### 4.2 P15 的 N01–N08 → V 号映射
+| # | 偏离 | 影响 | 我的意见 |
+| --- | --- | --- | --- |
+| D-①-1 | **P07（M=2）P0→冒烟** | M=2 从此**没有 L3/L4 能力门禁**；我方 V12b 里的 M=2 只作非法用例 | 若产品**不支持 M=2**，应在 MAD 写明"不支持"；若支持，M=2 无 L3/L4 是缺口。矩阵 L45 理由"两麦属退化边界"可接受，但**须显式声明不支持** |
+| D-①-2 | **P05（ULA8 48k）P2→必测** | 门禁变严、成本上升 | **同意**（升级不放水；且必测需要至少 1 行 M=8）|
+| D-①-3 | **P08（DMA3）P2/P3→必测** | 同上 | **同意**（总纲 C-04 定 DMA 为主线、G1 三代表之一，与我方 1.3.1 一致）|
 
-| 判定维度 | 做法 |
-| --- | --- |
-| 编号权威 | 总纲 §3.3.3 的 `V01–V21` 为权威；我方 `V01–V12d` 与 `CAL-AC` 为**不同前缀不同义**，矩阵若只写"V08"必须指明所属体系 |
-| 逐条核对 | 取 N01–N08 的**语义**（要拦什么），对到 V 规则**实际拦截条件**，而非对编号数字 |
-| 漏配判定 | 若某 N 项要求的拒绝在 V 组中无对应规则 ⇒ 记为错配（我方已登记两处同类缺口：`coplanar⇒normal_axis`、`self_noise` 必填性）|
-| 反向核验 | 取 V 组每条规则，检查是否至少被 1 个 N 项覆盖（避免"有规则无用例"）|
+### 3.3 一处必须显式声明的覆盖空洞
 
-### 4.3 `thresholds.yaml` 抽查（按需）
+必测 7 行的 fs 分布 = 16k×3 / 48k×4；**8 kHz、32 kHz、非共面 3D 全部落在冒烟**（L34–L56）。按 L75 的定义，冒烟只跑"L1 契约 + L2 数值"，**L3/L4 不跑** ⇒ 这三类本期**没有任何正式能力验收**。
 
-| 抽查项 | 判据 |
-| --- | --- |
-| `source` 完整性 | 86 键逐键检查：是否给出来源（标准条款 / 实测 / 推导 / 假设），`[假设]` 类必须可追溯到我方 A-13/A-14 或总纲 A-xx |
-| 单位一致 | dBov 不得与 dBFS 混用；`dB SPL` vs `dBFS` 不得混用；采样延迟用"采样"而非 ms；角度统一 ° |
-| 数值一致 | 与我方 v2.3 的一致性表：L0 `bin_width 1.0`、`reject_gain 3.0`、`pair_dg 0.30`、`pair_dphi 2.0`；L1 `gain_unc 0.15`；L2 `max_gain 3.0`、`max_delay 0.25`、`max_eq 6.0`、`wng_drop 3.0`；`f_usable_hi(R1)=3.41 kHz` |
-| 越界处理 | 门槛是否有"允许范围"与"越界拒绝"语义（对应我方 `CAL-AC-25`）|
+我方 L755 只要求"fs 8/16/32/48 各至少 1 组"，字面合规，但**效果**是 8k/32k/3D 无门禁。请在矩阵 §3 补一行显式声明（近场/指向性已有同类声明，这两类没有）：
 
-### 4.4 `validate_matrix.py` 十项校验与反向验证
-
-| 做法 | 要求 |
-| --- | --- |
-| 运行方式 | 只读执行：`python3 validate_matrix.py --matrix MATRIX/validation-matrix.md --thresholds thresholds.yaml`（实际参数以其 `--help` 为准）|
-| 十项校验 | 逐项记录：校验名、输入、通过/失败、失败信息原文 |
-| **反向验证** | 必须实测：人为构造 1 处违例（复制到 `/tmp` 改，**不动仓库**），确认校验器**报错**；否则"反向验证"只是声明，不是证据 |
-| 退出码 | 记录退出码；0 与非 0 均需复现命令 |
-| 环境 | 记录 Python 版本与依赖（`pyyaml` 等），避免"在我机器上过"|
+> 本期 8 kHz / 32 kHz / 非共面 3D **仅作 P1/P2 观测，不作 L3/L4 能力承诺**。
 
 ---
 
-## 5. 需修正项
+## 4. 核对二：P15 的 N01–N08 → V 号映射
 
-**当前无法列出——没有文件就没有"原文到新文"的修正依据。** 但有两项**预登记必查风险**（有据可查，非推测内容）：
+| 用例（矩阵行号） | 矩阵所写依据 | 实际能拦截的规则（原文） | 判定 |
+| --- | --- | --- | --- |
+| BASE（L88）| V03 + V08 | V03「阵元距离 ≥5 mm」硬拒绝（4 mm）；V08「`f_dir < f_use_max` 不成立 ⇒ 能力封锁」 | ✅ 正确；但 V08 是**告警+封锁**不是"拒绝"，措辞宜写"V03 拒绝、V08 告警并封锁" |
+| N01（L89）| V05（由 PL03 执行）| V05「`coplanar` ⇒ `doa.mode ≠ azimuth_elevation`」；PL03「`azimuth_elevation ⇒ 非共面`」| ✅ **精确**（连"由 PL03 执行"都写对了）|
+| N02（L90）| **V13** + PL03 | PL03「`backend ∈ {mvdr,gsc,max_sir}` 需 `M≥3`」✅ 命中；**V13 原文只禁 `music/gsc`，不含 `mvdr`** | ⚠️ **V13 错配**：mvdr 与 V13 无关 |
+| N03（L91）| **V04** + PL02 | **无任何规则能拒绝**（见 4.1）| ❌ **不可构造** |
+| N04（L92）| V16② | V16②「`mode≠far_field` 时 `nominal_range_m` 必填」| ✅ 精确 |
+| N05（L93）| V16③ | V16③「`r_switch(f_use_max) < 0.05 m` 时禁用 `exact`」| ✅ 精确 |
+| N06（L94）| V15 | V15「`directivity.f_max_hz ≤ 0.95·fs/2`」| ✅ 精确 |
+| N07（L95）| V15 | V15「非 omni 必填 `orientation_deg`」| ✅ 精确（与 V12d 同源）|
+| N08（L96）| V17 | V17「`profile_id` 全库唯一 + `purpose`↔`status`」| ✅ 规则正确；建议**拆为两个用例**（一行两构造，首错不确定）|
 
-| # | 预登记风险 | 依据 |
+### 4.1 N03 为什么不可构造（算术）
+
+P15 几何：M=2、`d`=4 mm、fs=48 kHz。
+
+| 量 | 计算 | 值 |
 | --- | --- | --- |
-| R1 | 若 **P08 被划为冒烟**，则 L3/L4 门禁失效 | `P08.md` L262 原文 |
-| R2 | 若矩阵只写 `V08` 一类编号而**不注明体系**（总纲 `V01–V21` / 我方 `V01–V12d` / `CAL-AC`），必然错配 | 两套 V 编号同前缀不同义（v2.2 已为此把 `AC` 全改名为 `CAL-AC`）|
+| `f_alias` | c/(2·d) = 343/0.008 | **42 875 Hz** |
+| `f_dir` | L=(M−1)d=4 mm → c/(2L) | **42 875 Hz** |
+| `f_use_max` | min(0.9·f_alias=38 588, 0.45·fs=**21 600**, f_max=22 800) | **21 600 Hz** |
+| V04 触发条件 | `f_use_max < 0.8·fs/2` = **19 200** | 21 600 ≥ 19 200 ⇒ **不触发** |
+| N03 构造要求 | `freq_band[1] > f_alias` = 42 875 | 但 Nyquist = 24 000 ⇒ **不可能** |
+
+**三重落空**：① 构造所需条件在 48 kHz 下不存在；② V04 在 P15 上不触发；③ PL02 对"越界"的动作是**裁剪并告警 `W_BAND_CLIP`**（原文"越界裁剪并告警"），**不是拒绝**。⇒ N03 不可能被拒绝，而 L63 规定"P15 任一次回归被成功生成即为回归失败"——**这条现在必然误判**。
+
+> 这与 2026-12-18 已裁定的历史问题**同类**：旧 `V12`（`f_low > f_alias`）当时也因"规则几何下 `L ≥ d_min` 恒成立"而不可构造（我的 `audio-system-plan.md` L755 记录）。同一坑第二次出现。
+
+**两种可修方案**
+
+| 方案 | 构造 | 拦截依据 | 备注 |
+| --- | --- | --- | --- |
+| A（推荐）| `doa.freq_band_hz = [6000, 4000]`（下界 ≥ 上界）| PL02 前置条件"下界 < 上界"不满足 ⇒ 拒绝 | 需总纲确认 PL02 对该分支是**拒绝**而非裁剪 |
+| B | 换几何使 V04 可触发：fs=16k、`d`=30 mm（f_alias 5 717 / f_use_max 5 145 < 0.8·fs/2=6 400）| V04 ⇒ 须声明 `alias_accepted` | 会把 N03 挪出 P15，与"九个用例同属 P15"结构冲突 |
+
+### 4.2 两条 V 规则完全无用例（反向缺口）
+
+按我方"4 组硬拒绝"要求（L755：分别命中 channel_map 重复 / 阵元间距 / 孔径声明 / 指向性缺朝向），当前只命中 **2 组**（V03 间距、V15 缺朝向）。矩阵中**无任何 N 用例覆盖**：
+
+| 规则 | 内容 | 现状 |
+| --- | --- | --- |
+| V02（我方 R02 / V12a）| `channel_map` 重复引用同一麦 | **无用例** |
+| V19（我方 R10）| `f_use_max` 三方 min 不一致（含孔径声明不符）| **无用例** |
+
+建议补 `N09`（V02 映射重复）与 `N10`（V19 f_use_max 不一致）。这两条都是**无需信号即可构造**的加载期拒绝，成本低。
 
 ---
 
-## 6. 可直接粘贴到矩阵 `待签署` 的文本
+## 5. 核对三：thresholds 抽查（source / 单位 / 与方案一致性）
 
-> **音频系统侧会签：暂缓（未签署）**
-> 阻断原因：指定版本不可取证——`g0/t-a04@0cb254b` 未挂载。已检索已挂载 10 仓（`beamformers`、`beamforming`、`Beamforming-for-speech-enhancement`、`beamforming_2`、`BeamformIt`、`BF-design-with-DL`、`Hearur`、`pyroomacoustics`、`Sound_Localization_Algorithms`、`usb_4_mic_array`）：**均无该分支、`0cb254b` 全部报 Not a valid object name、`ma-plan/` 路径 0 命中**；共享盘与上传目录亦无 `validation-matrix.md` / `thresholds.yaml` / `validate_matrix.py`。
-> 本次**未对 7 必测 / 16 冒烟 / 1 非法 的划分、P15 的 N01–N08 映射、86 个门槛键、十项校验与反向验证作任何结论**；**本栏不得作为 T-A04 通过依据**。
-> 待计划仓挂载后补签（承诺 2 小时内出具；核对项见会签意见 §4）。
+### 5.1 结构（符合）
+
+- **86 个门槛键**，与声明一致：`profiles` 50 / `calibration` 17 / `global` 13 / `class_defaults` 6。
+- **86/86 有 `value`、`unit`、`gates`、`source`，`source` 无空值、无占位符**。
+- `[假定]` 标注落实：`calibration.a13.*`（L0 精度指标）与 `a14.*` 每条 source 均带 `[假定]`；`s2_thd_max_pct` 明确写"**用数据手册替换**"。
+
+### 5.2 一致性（3 项一致、2 项需修）
+
+| 键 | thresholds | 我方/总纲 | 判定 |
+| --- | --- | --- | --- |
+| `P01.cost_mmac_per_frame` | 9.4234 | 总纲 D14 = 9.4234 | ✅ |
+| `P01.f_use_max_hz` | 3410 | 我方 3.41 kHz | ✅ |
+| `P08.f_use_max_hz` | 7200 | 0.45·16k（Nyquist 受限）| ✅ |
+| **`calibration.other.s6_self_noise_record_dbov`**（L813）| **−90 dBov，`gates: ["reject"]`**，scope `L0:hardware` | 总纲 S6「本期**只记录不判**」；V21「**告警 `W_SELFNOISE`** + `superdirective_allowed=false`」 | ⚠️ **门型不一致**：V21 是告警降级，此处写 `reject`。scope 标 hardware 部分缓解，但键名含 `record` 却挂 `reject` 相互矛盾 |
+| **`calibration.a14.s5_gain_correction_max_db`**（L780）| 6 dB | 我方 2.9.1 L2 拟合门限 **3.0 dB** | ⚠️ **差 2 倍且无关系说明**：L0（相对标称）与 L2（相对阵列均值）是两个量，但两文件都没写"以严者为准"。M=2 时 S1=±3 dB 归一后正好相切 3.0，边界语义（`≤` / `<`）未定 |
+
+**另有一处层级未标**：`other.ac11_delay_residual_max_samples_full = 0.5`（L806，运行时 L2）与我方 `CAL-AC-04` 的 **0.05 采样**（工具级验收）相差 10 倍，两个文件都未注明层级 ⇒ 会被读成矛盾。建议在 thresholds 该键加 `note: calibration-tool target = 0.05 samples; this key is runtime L2`。
+
+### 5.3 单位（符合）
+
+`dBov` 未与 `dBFS` 混用；延迟用 `samples` 而非 ms；角度统一 `deg`；频率统一 `Hz`；无"dB SPL"与"dBFS"串用。✅
+
+**小项**：`P03.f_use_max_hz = 3360`，按 0.9×343/0.092 = **3355 Hz**，差 5 Hz（0.15%）。若比较带 10% 容差则无碍；建议统一"先算后舍半入"或注明取整规则。
+
+### 5.4 一处文档与实现不一致
+
+矩阵 §7 规则 3 写"每键必填：`value`、`unit`、`scope`、`gates`、`source`"，但 **50 个 `profiles.*` 键没有 `scope`**，而校验器 L471 对 `profiles.*` 调用 `check_entry(..., require_scope=False)` ⇒ 规则与实现二者必须统一（见 M4）。
+
+---
+
+## 6. 需修正项（放行条件）
+
+| # | 项 | 位置 | 修法 | 严重度 |
+| --- | --- | --- | --- | --- |
+| **M1** | **N03 不可构造且不会被拒绝** | `validation-matrix.md` **L91** | 采用 4.1 方案 A：`freq_band_hz=[6000,4000]`（下界≥上界）→ PL02 拒绝；或先请总纲确认 PL02 该分支确为拒绝 | **高**（P15 门禁对 N03 恒误判）|
+| **M2** | **N02 引用 V13 错配** | **L90** | 二选一：删去 V13（依据只写 PL03）；或把构造改为 `backend=music`（V13 命中）| 中 |
+| **M3** | 裸数字校验为**行级**，单元格内可夹带裸数字 | `validate_matrix.py` **L375–L394**（L384 行级跳过）| 改为**单元格级**：逐 cell 扣 ID/tag 后仍含数字即失败；与 ④ 的"每个数字需有同号 tag"合并实现 | 中（tb3 已实证漏拦）|
+| **M4** | `scope` 校验对 50 个 profiles 键不生效，与 §7 规则 3 矛盾 | `validate_matrix.py` **L471**；`thresholds.yaml` profiles 段 | 二选一：`require_scope=True` 并给 50 键补 `scope`；或把 §7 规则 3 改为"`scope` 仅对 `global`/`class_defaults`/`calibration` 必填" | 中 |
+| **M5** | `s6_self_noise_record_dbov` 用 `reject`，与 V21「告警+降级」及 S6「本期不判」冲突 | `thresholds.yaml` **L813** | `gates` 改 `["warn"]`，或加 `phase: hardware_only` 并在 `note` 写"本期不读取" | 中 |
+
+## 7. 建议项（不影响放行，但建议同批处理）
+
+| # | 项 | 位置 | 建议 |
+| --- | --- | --- | --- |
+| S1 | P07（M=2）降为冒烟后无 L3/L4 门禁 | L45 | 在 MAD 或矩阵中**显式声明"本期不支持 M=2 产品形态"**，否则读者会以为 M=2 有验收 |
+| S2 | 8k / 32k / 3D 无 L3/L4 | L34–L56 | 补一行显式声明（同近场/指向性的写法）|
+| S3 | S5 = 6 dB vs 我方 L2 = 3.0 dB | L780 | 加 `note`：两者口径不同、以严者为准；并定 `≤` / `<` 语义 |
+| S4 | `ac11_*_full = 0.5` vs 工具级 0.05 | L806 | 加 `note` 标层级 |
+| S5 | `P03.f_use_max_hz = 3360`（精确 3355）| profiles.P03 | 统一取整规则 |
+| S6 | 矩阵"状态"列（生效/候选）与 MAD `status`（required/smoke/illegal）同名不同义 | L33 表头、L99 | 表头改为"门禁角色"或加注，避免 L99 "`status=illegal`" 与 L49 "生效" 被读成矛盾 |
+| S7 | N08 一行两构造（`profile_id` 重复 / `purpose` 缺失）| L96 | 拆为 N08/N09 两条，首错确定 |
+| S8 | V02、V19 无用例 | §4 | 补 N09（`channel_map` 重复）、N10（`f_use_max` 三方不一致）|
+
+---
+
+## 8. 可直接粘贴到矩阵 `待签署` 的文本
+
+> **音频系统侧会签：有条件同意（2026-12-18）**
+> 已核对 `validation-matrix.md`（md5 `6892357e…`）、`thresholds.yaml`（`c297a4bf…`）、`validate_matrix.py`（`bf9bdbfd…`），三份 md5 与指定值一致；`python3 validate_matrix.py` 实测 **exit 0**；反向验证 5 类违例拦截 4 类（类别计数、source 缺失、非法用例集合、V 号缺失均被拦；**裸数字未拦**）。
+> **计数字面正确**：必测 7 = P01–P06+P08；冒烟 16 = P07、P09–P14、P16–P24；非法 1 = P15，合计 24 行无重复、无缺号。
+> **同意放行的前提**（修完复跑 exit 0 并回传 md5，本意见自动转"同意"）：
+> **M1**（高）N03（L91）不可构造——P15 的 `f_alias`=42 875 Hz > Nyquist 24 kHz，`freq_band[1]` 无法超出；且 `f_use_max`=21 600 > `0.8·fs/2`=19 200，V04 不触发；PL02 对越界是**裁剪+告警**不拒绝。须改为下界≥上界的构造，或先由总纲确认 PL02 拒绝分支。
+> **M2** N02（L90）`backend=mvdr` 与 V13（只禁 `music/gsc`）无关，实际依据是 PL03；请删 V13 或改用 `music`。
+> **M3** 裸数字校验为行级（`validate_matrix.py` L384），单元格内"延迟 40 ms"可通过；请改为单元格级。
+> **M4** `scope` 对 50 个 `profiles.*` 键未校验（L471 `require_scope=False`），与 §7 规则 3 矛盾；请统一文档或实现。
+> **M5** `s6_self_noise_record_dbov` 挂 `reject`，与 V21「告警+降级」及 S6「本期不判」冲突；请改 `warn` 或标 `hardware_only`。
+> **另请补**：V02（`channel_map` 重复）、V19（`f_use_max` 三方不一致）目前**零用例**；P07 降为冒烟后 M=2 无 L3/L4 门禁，请在 MAD 或矩阵显式声明"本期不支持 M=2 产品形态"；8 k/32 k/3D 建议同批补"不作 L3/L4 承诺"声明。
 > 签署人：音频系统架构师｜2026-12-18
 
 ---
 
-## 7. 附：为什么不用"现有旁证"硬凑一个结论
+## 9. 附：审查过程留痕
 
-我有总纲 L1332（24 行、三方签署）与 `P08.md` L262（必测划分风险），也知道我方 V 编号体系。但这些**不能推出**：
+| 步骤 | 命令/位置 | 结果 |
+| --- | --- | --- |
+| 复制 | `cp MATRIX/* /tmp/t-a04/` | 三份文件 |
+| md5 复核 | `md5sum` 前后各一次 | 与指定值一致，共享盘未变 |
+| 正跑 | `python3 validate_matrix.py` | `[PASS] MATRIX-001 校验通过`，exit 0 |
+| 佳例 | `/tmp/tb1…tb5` | 见表 2（1 类漏拦）|
+| 口径来源 | `overall-plan.md` §3.3.3（V03–V21、PL02/PL03）、§3.4（S1–S6）、§4.8.5（AC-01–AC-19）| 逐条比对 |
+| 我方依据 | `audio-system-plan.md` L755（最低覆盖）、L759–L773（V 矩阵）、2.9.1（L2 门限）、v2.3 O-8 裁定 | 逐条比对 |
 
-- 7/16/1 的划分是否正确 —— 需要 24 行**逐行的档位与判据**；
-- N01–N08 是否映射正确 —— 需要 N 项**实际文本**；
-- 门槛 `source` 是否齐全 —— 需要 86 键**逐条 source 字段**；
-- 十项校验是否真能拦 —— 需要**实跑输出**。
-
-凭上述旁证写"有条件同意"，等于用推断替代证据。**这是会签，不是评审意见**——会签要担责，故只能给 BLOCKED。
+**未做**：未修改共享盘任何文件；未 commit；未 push；未对 P16–P24 的算法侧细节作内容判断（超出音频系统侧职责，仅核类别与计数）。
