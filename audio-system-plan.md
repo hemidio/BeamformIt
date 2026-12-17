@@ -1,4 +1,4 @@
-# 麦克风阵列语音增强 —— 音频系统侧方案（v0.6：通用层 + 实例层）
+# 麦克风阵列语音增强 —— 音频系统侧方案（v0.7：通用层 + 实例层）
 
 > 本文只做方案，不含实现代码，未修改任何仓库内容（文件为新增的独立文档）。
 > 读者：项目系统架构师（汇总进总体计划）、算法团队（确认第 7 节待办）、硬件/端侧团队。
@@ -6,8 +6,9 @@
 > **v0.2 结构变更**：v0.1 把「ReSpeaker 4 麦 / 16 kHz / 64 mm 孔径」当成了全局基线，方向有偏差。v0.2 改为两层——**第 1 章通用层**（与具体硬件无关的阵列 schema、参数空间、模块参数化方式）与**第 2 章实例层**（该硬件降级为参考 profile `R1`，其 6 通道固件、16 kHz、64 mm 孔径等仅在 R1 内生效）。逐节"仍成立 / 降级为 profile 约束 / 推翻重做"的判定见同目录 [revision-note.md](./revision-note.md)。
 > **v0.3 一致性修正**：按系统架构师一致性审计修 5 项（仓库范围表述、schema 补 4 类字段、能力矩阵三格与公式矛盾、V12 无效负向用例、版本号），详见同目录 [consistency-fix-note.md](./consistency-fix-note.md)。`ASD` schema 随之升版 `asd/1.0 → asd/1.1`（纯增量）。
 > **v0.4 审计闭合**：按 `plan-drift-audit.md` 逐条回写 D-01/D-09/D-10/D-11/D-12/D-13/D-14/D-15/D-19/D-26/D-28/D-29/D-32/D-35。**最重要一条：`ASD v1` 已由总纲的 `MAD v1` 取代，本文不再维护生效 schema**（§1.2 降为历史溯源，规范性引用一律指向 MAD，映射表见 1.2.5）。逐条闭合状态见同目录 [audit-closure-note.md](./audit-closure-note.md)。
-> **v0.5 二轮复审修正**：统一 `L_algo` = 32 ms（仅帧长，40 ms 降为上限门槛）；删除 3 处已失效的仓库接入状态表述（9 仓已全接入）；算力引用改为算法侧口径（DS 5.28 / DOA 4.15 / `R1` 9.42 / GSC 8.98 / GSC+DOA 13.12 MMAC/s；GSC 归属见 N-04）；V07/V08 与 1.3.1/1.3.3 的 DMA 按 C-04 统一为 **M=3、d=10 mm（`d_max`=20 mm）**。详见同目录 [second-review-fix-note.md](./second-review-fix-note.md)。
+> **v0.5 二轮复审修正**：统一 `L_algo` = 32 ms（仅帧长，40 ms 降为上限门槛）；删除 3 处已失效的仓库接入状态表述（9 仓已全接入）；算力引用改为现行值（DS 5.28 / DOA 4.15 / `R1` 9.42 / GSC 8.98 / GSC+DOA 13.12 MMAC/s，与总纲 v2.8 一致）；V07/V08 与 1.3.1/1.3.3 的 DMA 按 C-04 统一为 **M=3、d=10 mm（`d_max`=20 mm）**。详见同目录 [second-review-fix-note.md](./second-review-fix-note.md)。
 > **v0.6 三轮复审收口（只收口不加内容）**：① D-01 只认 `MAD v1` 为生效 schema：全文生效段落的旧 schema 前缀与旧错误码 `E_*` 已全部替换为 MAD 版，旧 schema 名只出现在 §1.2 历史溯源与 1.2.5 映射表；② D-02 频段量统一为 `limits.f_dir_hz`(#43)/`limits.f_gate_hz`(#44)/`limits.f_usable_hi_hz`(#45)，旧名对照只在 5.1 一行别名注；③ D-05 只认 `DoaResult v1.1`（增 `range_m`/`model`，v1.0 仅历史）；④ D-27 电平统一 dBov 并给换算式与来源；⑤ N-02 的 R14/R15 分别落到总纲 `V20`/`V21`；⑥ 3 处撞禁词表述改写。详见同目录 [third-review-fix-note.md](./third-review-fix-note.md)。
+> **v0.7 二项裁决收口**：① `DoaResult v1.1` 字段表纳入 **`candidates[]?`（可选）**，语义为候选方位与分数，本方案不消费但须透传或留空，**不升 1.2**；② GSC 采纳总纲 v2.8 裁决——**13.54 作废**（`κ_beam` 重复计量），现行值为 GSC 8.98 / GSC+DOA 13.12。详见同目录 [pre-fourth-review-close-note.md](./pre-fourth-review-close-note.md)。
 
 ## 0. 标注约定、双层结构与一页结论
 
@@ -630,11 +631,12 @@ flowchart LR
 | `grid_step_deg` | float32 | deg | 按 `Δθ ≈ λ_min/(2L)` 自适应（`R1` 取 5）| 搜索网格步长 |
 | `range_m` | float32 | m | `0.1–10.0`；`model=far_field` 时为 `null` | 距离估计（近场必有值）|
 | `model` | enum | — | `far_field` / `spherical` / `exact` | 估计所用传播模型，须与 `MAD.near_field.mode` 一致 |
+| `candidates[]?` | array\<object\>（`{az_deg, el_deg, score}`）| deg / 无量纲 | **可选**；长度 0–5；`score` 按降序、`score ∈ [0,1]` | 候选方位与分数（顶层 `az_deg` 为其中最优者）；**本方案不消费，但必须原样透传或留空，不得丢弃、不得重排序**（第三方 DOA 后端可借此保真）|
 | `latency_ms` | float32 | ms | ≤ 32 | 该次估计的算法延迟 |
 
-**版本与字段权威**：字段名以总纲 CT-5 为唯一权威；本表为 1.1 的消费视图。总纲 CT-5 中的 `candidates[]` 属可选扩展，**本方案不消费**；若总纲将其定为必填，随下一轮补入并升 `1.2`（记为 D-05 遗留）。
+**版本与字段权威**：字段名以总纲 CT-5 为唯一权威；本表为 1.1 的消费视图，**`candidates[]?` 已按 CT-5 纳入为可选字段**（不因可选而升版，仍为 1.1）。
 
-**`v1.0` 历史差异（仅供追溯）**：`v1.0` 只有 `az_deg/el_deg/conf/valid/method/grid_step_deg/latency_ms` 与 `seq/t_ns`，**无 `range_m`、无 `model`**；`v1.1` 增这两项以支持近场 profile。
+**`v1.0` 历史差异（仅供追溯）**：`v1.0` 只有 `az_deg/el_deg/conf/valid/method/grid_step_deg/latency_ms` 与 `seq/t_ns`，**无 `range_m`、无 `model`、无 `candidates[]`**；`v1.1` 增前三项以支持近场 profile 与第三方后端透传。
 
 ### 5.4 校准文件契约 `calib.json v1`
 
@@ -860,7 +862,7 @@ flowchart TD
 | NLMS | `(M−1)·L·K·4` | ≈ 1.23 MMAC/s | 仅 GSC（`κ_nlms`）|
 | Post（后滤波）| `10·K` | ≈ 0.26 MMAC/s | 与 M 无关 |
 | DOA | `(fs/hop)·(A/24)·3·N·log2(N)` | ≈ 4.15 MMAC/s（再乘 `κ_doa`）| SRP `κ_doa`≈1.4；GCC 1.0 |
-| **算力合计** | `fr·(FFT + κ_beam·Beam + κ_cov·Cov + κ_solve·Solve + κ_nlms·NLMS + Post)/1e6 + κ_doa·DOA/1e6` | **DS 5.28**（4.61+0.41+0.26）/ **DOA 4.15** / **`R1`（DS+DOA）9.42** / **GSC 8.98** / **GSC+DOA 13.12 MMAC/s**（与算法侧一致；**总纲为 13.54**，`κ_beam` 是否作用于 GSC 待总纲裁定，见 N-04）| **单位统一 MMAC/s（1 MAC = 2 FLOP）**；分项必须显式入式，`κ` 只是同分项内的实现倍率（总纲 D-31 收口）|
+| **算力合计** | `fr·(FFT + κ_beam·Beam + κ_cov·Cov + κ_solve·Solve + κ_nlms·NLMS + Post)/1e6 + κ_doa·DOA/1e6` | **DS 5.28**（4.61+0.41+0.26）/ **DOA 4.15** / **`R1`（DS+DOA）9.42** / **GSC 8.98** / **GSC+DOA 13.12 MMAC/s**（**与总纲 v2.8 一致；13.54 已作废**——原因是 `κ_beam` 重复计量）| **单位统一 MMAC/s（1 MAC = 2 FLOP）**；分项必须显式入式，`κ` 只是同分项内的实现倍率（总纲 D-31 收口）|
 | 内存 | 总纲 `D15` 三段式：状态 + 采样缓冲 + 系数表 | 常驻 ≤ 8 MB；1 s 多通道缓冲 = 256 KB；DL 模型 ≤ 5 MB | 禁运行期 malloc；预分配池 |
 | 功耗 | `P_SoC × 利用率` | BF 部分 ≤ 80 mW [估算]；整机 ≤ 2 W；形态 C ≤ 30 mW | 必须实测 DVFS |
 | 算法延迟 `L_algo` | `L_frame`（**只计帧长**）| **32 ms**；加 `L_proc` 8 ms 后 40 ms 作为**上限门槛**（非目标值）；含 hop 平滑的 50 ms 归入 `L_e2e` | 总纲 C-10 口径，见 6.5 |
@@ -869,7 +871,7 @@ flowchart TD
 | 定点化 | — | 定点 vs 浮点 STOI 下降 ≤ 0.01、PESQ 下降 ≤ 0.1 | 形态 C 强制；形态 B 可选 |
 | 采样率 | 固定为 `MAD.sampling.fs`（旧称前缀 `ASD`，仅历史溯源），端侧禁止重采样 | 16000 [R1] | 与 5.1 一致 |
 
-> **旧值作废（D-14 收口）**：v0.3 及以前本文写的"**≤ 30 MMAC/s**"是 **360 方位档 + `MFLOP/s` 与 `M 复乘/s` 混算**的产物，与总纲 C-06 冻结口径不可比，**已作废，不再引用**。本文不再维护独立算力表，一律以上式（总纲 D14）复算；表内 `R1` 列逐项相加后与算法侧自洽：**DS 5.28 / DOA 4.15 / `R1`（DS+DOA）9.42 / GSC 8.98 / GSC+DOA 13.12 MMAC/s**；**GSC 两项的归属以总纲裁定为准**（总纲为 13.54，差异来自 `κ_beam` 是否作用于 GSC，见 N-04），本文不声称其为总纲值。（v0.4 曾引用"DS 9.0、GSC 18–23"，该组数值已作废。）
+> **旧值作废（D-14 收口）**：v0.3 及以前本文写的"**≤ 30 MMAC/s**"是 **360 方位档 + `MFLOP/s` 与 `M 复乘/s` 混算**的产物，与总纲 C-06 冻结口径不可比，**已作废，不再引用**。本文不再维护独立算力表，一律以上式（总纲 D14）复算；表内 `R1` 列逐项相加后与算法侧自洽：**DS 5.28 / DOA 4.15 / `R1`（DS+DOA）9.42 / GSC 8.98 / GSC+DOA 13.12 MMAC/s**；**GSC 8.98 / GSC+DOA 13.12 与总纲 v2.8 一致**，总纲旧值 13.54 因 `κ_beam` 在 GSC 路径上重复计量而作废，本文不再引用。（v0.4 曾引用"DS 9.0、GSC 18–23"，该组数值已作废。）
 
 **部署形态边界（写进总体计划的产品决策）**
 
