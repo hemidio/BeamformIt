@@ -1,9 +1,10 @@
-# 麦克风阵列语音增强 —— 音频系统侧方案（v0.2：通用层 + 实例层）
+# 麦克风阵列语音增强 —— 音频系统侧方案（v0.3：通用层 + 实例层）
 
 > 本文只做方案，不含实现代码，未修改任何仓库内容（文件为新增的独立文档）。
 > 读者：项目系统架构师（汇总进总体计划）、算法团队（确认第 7 节待办）、硬件/端侧团队。
 > 覆盖范围：算法可行性验证 → 产品化（端侧运行 / 云端注册授权 / 管理后台）中，**属于"音频系统侧"的那一部分**。
 > **v0.2 结构变更**：v0.1 把「ReSpeaker 4 麦 / 16 kHz / 64 mm 孔径」当成了全局基线，方向有偏差。v0.2 改为两层——**第 1 章通用层**（与具体硬件无关的阵列 schema、参数空间、模块参数化方式）与**第 2 章实例层**（该硬件降级为参考 profile `R1`，其 6 通道固件、16 kHz、64 mm 孔径等仅在 R1 内生效）。逐节"仍成立 / 降级为 profile 约束 / 推翻重做"的判定见同目录 [revision-note.md](./revision-note.md)。
+> **v0.3 一致性修正**：按系统架构师一致性审计修 5 项（仓库范围表述、schema 补 4 类字段、能力矩阵三格与公式矛盾、V12 无效负向用例、版本号），详见同目录 [consistency-fix-note.md](./consistency-fix-note.md)。`ASD` schema 随之升版 `asd/1.0 → asd/1.1`（纯增量）。
 
 ## 0. 标注约定、双层结构与一页结论
 
@@ -11,13 +12,16 @@
 
 | 标注 | 含义 |
 | --- | --- |
-| **[已验证]** | 本次挂载的 4 个仓库中可直接查到，附文件路径与行号 |
+| **[已验证]** | 本次**已挂载**的 4 个仓库（usb_4_mic_array、pyroomacoustics、BeamformIt、Sound_Localization_Algorithms）中可直接查到，附文件路径与行号；未挂载仓库的事实不在此列 |
 | **[假设]** | 基于声学/工程经验推断，仓库中无证据，必须实测或算法侧确认 |
 | **[待确认]** | 需要算法团队或硬件团队书面确认后才能冻结的契约项 |
 | **[估算]** | 由公式推算的数量级，非实测 |
 | **[R1]** | **仅**对参考 profile `R1`（ReSpeaker USB 4 Mic Array / XVF3000）成立，换硬件即失效，不得上升为通用结论 |
 
-本次未挂载的 5 个仓库（beamformers、beamforming、beamforming_2、Beamforming-for-speech-enhancement、BF-design-with-DL）在本文中**仅作类别定位**（前四者为通用波束成形算法实现类参考，后者为深度学习波束成形设计类参考），不描述其内部实现，也不作为本期依赖。
+仓库范围说明分两层：
+
+- **本次已挂载并逐项核实**：`usb_4_mic_array`、`pyroomacoustics`、`BeamformIt`、`Sound_Localization_Algorithms` 共 4 个，本文标注为 [已验证] 的事实全部来自这 4 个。
+- **本次未挂载、本文未展开内部实现分析**：`beamformers`、`beamforming`、`beamforming_2`、`Beamforming-for-speech-enhancement`、`BF-design-with-DL` 等。**"本文未展开分析"不等于"项目不纳入"**——它们属于**通用层参考实现**，算法侧已逐仓分析；本文只在需要引用结论时标注"算法侧已确认"。其中 `beamformers`（MIT 许可，作为 **MVDR 对标基线**）与 `beamforming_2`（**DMA 主线公式来源**）已被明确列为通用层的对标与公式依据，第 1 章的 MVDR 可用性判定（1.4、1.3.3）与 DMA 参数空间（1.3.1）须与这两者保持一致；其余未挂载仓库本文不引用其实现细节，也不对其能力下判断。
 
 ### 0.2 双层结构（本文的组织原则）
 
@@ -46,7 +50,7 @@
 | 固化（通用层） | 不固化（交给 profile） |
 | --- | --- |
 | 坐标与角度约定、字段名、单位、量纲 | 具体 M、d/r、坐标数值 |
-| 校验规则（R01–R10，见 1.2.2）| 采样率取值（只限定枚举）|
+| 校验规则（R01–R15，见 1.2.2）| 采样率取值（只限定枚举）|
 | 模块的参数化方式（几何上下文注入，见 1.4）| 通道映射取值、固件行为 |
 | 接口契约（`ASD` / `AudioFrame` / `DoaResult` / `calib`，第 5 章）| 帧长/hop 的具体取值 |
 | 评估指标与通用验收方法（第 6 章）| 性能门槛的具体数值（按产品定）|
@@ -59,7 +63,7 @@
 
 | 字段 | 类型 | 单位 | 必填 | 约束 / 取值范围 | 说明 |
 | --- | --- | --- | --- | --- | --- |
-| `schema_version` | string | — | 是 | `"asd/1.0"` | 主版本不匹配拒绝加载 |
+| `schema_version` | string | — | 是 | `"asd/1.1"` | 主版本不匹配拒绝加载；1.0 → 1.1 为纯增量（新增 `normal_axis`/`field`/`directivity`/`self_noise_dbov`）|
 | `array_id` | string | — | 是 | `^[a-z0-9_-]{1,32}$` | 阵列唯一标识 |
 | `profile_id` | string | — | 是 | 同上 | 关联设备 profile（如 `r1`）|
 | `geometry.type` | enum | — | 是 | `ula` / `uca` / `dma` / `planar_arbitrary` / `3d_arbitrary` | 前三类走专用校验，后两类走通用校验 |
@@ -68,10 +72,19 @@
 | `geometry.mics` | float32[N][3] | mm | 是 | 每轴 \|x\|,\|y\|,\|z\| ≤ 2000 | 任意阵元坐标，来自 CAD/实测 |
 | `geometry.origin` | enum | — | 是 | `array_center` / `mic0` | 坐标原点定义 |
 | `geometry.axis` | object | — | 是 | `x=front, y=left, z=up`（右手系） | 朝向约定，不允许各产品自定 |
+| `geometry.normal_axis` | enum | — | 是 | `+x` / `-x` / `+y` / `-y` / `+z` / `-z` | **阵列声学法向**（指向性与 0° 的参考轴）；`coplanar` 时必须为 `+z`/`-z`，见 R14 |
 | `geometry.plane` | enum | — | 是 | `coplanar` / `non_coplanar` | 决定俯仰是否可辨 |
 | `geometry.spacing_mm` | float32 | mm | 条件 | `ula`/`dma` 必填，5–200 | 相邻阵元间距 d |
 | `geometry.radius_mm` | float32 | mm | 条件 | `uca` 必填，10–500 | 环半径 r |
 | `geometry.aperture_mm` | float32 | mm | 是 | 20–2000，与 `mics` 计算值偏差 ≤ 5% | 最大阵元间距 L |
+| `field.model` | enum | — | 是 | `far_field` / `spherical` / `exact` | **声场模型**：决定导向矢量是平面波（仅相位）还是球面波（相位 + `1/r_i` 幅度）|
+| `field.nominal_range_m` | float32 | m | 条件 | 0.1–10；`model ≠ far_field` 必填 | 产品标称使用距离（场景声明，不是算法调参）|
+| `field.switch_distance_m` | float32 | m | 派生 | `2L²·f_use_max/c` | 近远场分界（Fraunhofer）；`< 0.05 m` 时禁止 `exact`，见 R12 |
+| `directivity.element` | enum | — | 是 | `omni` / `cardioid` / `custom` | **阵元指向性**；`omni` 时导向矢量退化为纯相位 |
+| `directivity.orientation_deg` | float32 | deg | 条件 | 0–360；`element ≠ omni` 必填 | 相对 `geometry.normal_axis` 的 0° 朝向 |
+| `directivity.f_max_hz` | float32 | Hz | 否 | 20 ~ 0.95·fs/2 | 指向性有效上限，超出按全向处理；参与 `f_use_max` 计算 |
+| `directivity.table` | object | dB | 条件 | `{f_hz[], az_deg[], gain_db[][]}`，`f_hz` 单调 | `custom` 必填；增益为**相对量**（与 `calib.channels[].gain_db` 分工见 v0.3 变更说明）|
+| `acoustics.self_noise_dbov` | float32 或 float32[M] | dBov | 是 | −140 ~ −40 | **阵元自噪声**（0 dBov = 满幅正弦 RMS；须注明计权与带宽）；用于 WNG 与 DMA 可行性判定，见 R15 |
 | `sampling.fs` | uint32 | Hz | 是 | 8000 / 16000 / 32000 / 48000 | 全链唯一采样率 |
 | `sampling.bit_depth` | uint8 | bit | 是 | 16 / 24 | 链路位深 |
 | `sampling.channel_count` | uint8 | 通道 | 是 | ≥ `num_mics`，≤ 32 | 物理流通道数（可含回采/处理音）|
@@ -82,6 +95,7 @@
 | `frame.zero_pad` | uint32 | 采样点 | 是 | 0–2048 | |
 | `calib_ref` | string | — | 是 | 关联 `calib_id` | 缺失则拒绝处理 |
 | `limits.f_alias_hz` | float32 | Hz | 派生 | `c/(2·d_min)` | 校验用，见 R04 |
+| `limits.f_use_max_hz` | float32 | Hz | 派生 | `min(0.9·fs/2, f_alias, directivity.f_max_hz)` | **所有频带裁剪的唯一上界**；R04/R12/R13 均以它为准 |
 | `limits.f_low_hz` | float32 | Hz | 派生 | `c/(2·L)` | 校验用，见 R09 |
 | `limits.doa_rate_hz` | float32 | Hz | 派生 | `fs/hop` | DOA 更新率上限 |
 
@@ -97,8 +111,13 @@
 | R06 | 坐标去重：任意两点距离 ≥ 5 mm | 拒绝加载 |
 | R07 | `channel_map` 长度 == `channel_count`；元素取值合法（见 1.2.3）| 拒绝加载 |
 | R08 | `fs ∈ {8000,16000,32000,48000}`；`frame_len` 为 2 的幂（或 48 kHz 下的 1536）；`hop ≤ frame_len`；`fs/hop` 为整数 | 拒绝加载 |
-| R09 | `f_low < f_alias`，否则告警"该几何无有效空间频段"，仅允许跑单通道基线 | 告警 + 限制能力 |
+| R09 | `f_low < f_alias`，否则告警"该几何无有效空间频段"，仅允许跑单通道基线。**注（v0.3）**：对规则几何 `L ≥ d_min` 恒成立（仅 M=2 取等号），实际不可达，因此 R09 只作公式自检断言，不能作为负向用例的拦截依据 | 告警 + 限制能力 |
 | R10 | `aperture_mm` 与 `mics` 计算值偏差 ≤ 5%；`spacing_mm`/`radius_mm` 与坐标几何一致（±0.5 mm）| 拒绝加载 |
+| **R11** | `field.model ≠ far_field` 时 `field.nominal_range_m` 必填，且 `nominal_range_m ≤ field.switch_distance_m` | 超限则告警 `W_NF_NOMINAL` 并把 `model` 降级为 `far_field` |
+| **R12** | `field.switch_distance_m < 0.05 m` 时禁止 `field.model = exact`（该距离下球面波与平面波数值上不可分）；只允许 `far_field`/`spherical` | 拒绝加载 |
+| **R13** | `directivity.element = omni` 时 `orientation_deg`/`table` 必须缺省、`f_max_hz` 不得小于 `f_alias`；`= cardioid` 时 `orientation_deg` 必填；`= custom` 时 `table` 必填且 `f_hz` 单调递增、覆盖 0.02–0.9·`fs/2` | 拒绝加载 |
+| **R14** | `geometry.plane = coplanar` ⇒ `normal_axis ∈ {+z, -z}`（必须垂直于阵元所在平面）；`non_coplanar` 时 `normal_axis` 与 `directivity.orientation_deg` 必须同坐标系 | 拒绝加载 |
+| **R15** | `acoustics.self_noise_dbov` 必填；`geometry.type = dma` 或 `spacing_mm ≤ 20` 时要求 `self_noise_dbov ≤ −90 dBov`；与 `calib` 实测本底偏差 > 10 dB 时告警 | DMA 类：告警 `W_SELF_NOISE`；其余：告警 `W_NOISE_MISMATCH` |
 
 #### 1.2.3 `channel_map` 语义
 
@@ -106,9 +125,11 @@
 
 #### 1.2.4 JSON 示例（`ASD`）
 
+**示例 1：`R1`（全向阵元 + 远场）**
+
 ```json
 {
-  "schema_version": "asd/1.0",
+  "schema_version": "asd/1.1",
   "array_id": "r1-4mic",
   "profile_id": "r1",
   "geometry": {
@@ -116,10 +137,14 @@
     "mics": [[-32,0,0],[0,-32,0],[32,0,0],[0,32,0]],
     "origin": "array_center",
     "axis": {"x": "front", "y": "left", "z": "up"},
+    "normal_axis": "+z",
     "plane": "coplanar",
     "radius_mm": 32, "aperture_mm": 64,
     "alias_accepted": true
   },
+  "field": {"model": "far_field"},
+  "directivity": {"element": "omni", "f_max_hz": 7600},
+  "acoustics": {"self_noise_dbov": -92},
   "sampling": {
     "fs": 16000, "bit_depth": 16, "channel_count": 6,
     "channel_map": ["processed","mic0","mic1","mic2","mic3","ref"]
@@ -128,6 +153,39 @@
   "calib_ref": "R1-20261218-0001"
 }
 ```
+
+> `self_noise_dbov = −92` 为占位值，须按 2.1 表中的 `[待确认]` 项实测替换；`f_max_hz = 7600` 满足 R13 的 `f_max_hz ≥ f_alias` 要求（全向阵元不截短带宽）。
+
+**示例 2：近场 + 指向性阵元（证明 schema 可配置，字段均为必填项）**
+
+```json
+{
+  "schema_version": "asd/1.1",
+  "array_id": "nf8-ula",
+  "profile_id": "nf-mid",
+  "geometry": {
+    "type": "ula", "num_mics": 8, "units": "mm",
+    "mics": [[-140,0,0],[-100,0,0],[-60,0,0],[-20,0,0],[20,0,0],[60,0,0],[100,0,0],[140,0,0]],
+    "origin": "array_center",
+    "axis": {"x": "front", "y": "left", "z": "up"},
+    "normal_axis": "+z",
+    "plane": "coplanar",
+    "spacing_mm": 40, "aperture_mm": 280,
+    "alias_accepted": true
+  },
+  "field": {"model": "spherical", "nominal_range_m": 0.3, "switch_distance_m": 3.66},
+  "directivity": {"element": "cardioid", "orientation_deg": 0, "f_max_hz": 7600},
+  "acoustics": {"self_noise_dbov": [-95,-95,-95,-95,-95,-95,-95,-95]},
+  "sampling": {
+    "fs": 16000, "bit_depth": 16, "channel_count": 8,
+    "channel_map": ["mic0","mic1","mic2","mic3","mic4","mic5","mic6","mic7"]
+  },
+  "frame": {"frame_len": 512, "hop": 160, "window": "sqrt_hann", "zero_pad": 0},
+  "calib_ref": "NF8-20261218-0001"
+}
+```
+
+> 该例同时触发三条判据：`alias_accepted=true`（R04，`f_alias = 4.29 kHz < 0.8·fs/2`）、`switch_distance_m = 3.66 m ≥ nominal_range_m = 0.3 m`（R11 通过）、`coplanar` + `normal_axis = +z`（R14 通过）。它也是 6.2 中 V14 的配置来源。
 
 ### 1.3 参数空间与能力矩阵
 
@@ -156,14 +214,14 @@
 
 | 几何 \ fs | 8 kHz | 16 kHz | 32 kHz | 48 kHz |
 | --- | --- | --- | --- | --- |
-| ULA d ≥ 60 mm | 可用（宽带无混叠，孔径大）| 可用（4 kHz 以上混叠）| 有条件（仅 0–2.9 kHz 无混叠）| 有条件（仅 0–2.9 kHz 无混叠，需限带）|
-| ULA d = 20–40 mm | 可用 | 可用（d=40 时 0–4.3 kHz 无混叠）| 有条件 | 有条件 |
-| UCA M=4, r=32 mm | 可用（宽带，但 f_low 2.7 kHz）| 可用（0–3.8 kHz 无混叠）[R1] | 有条件（限带 ≤ 3.8 kHz）| 有条件（限带 ≤ 3.8 kHz）|
-| UCA M=6–8, r ≥ 40 mm | 可用 | 可用 | 可用（弦长 ≥ 80 mm 才无混叠）| 有条件 |
-| DMA d = 8–15 mm | 可用（低频优势明显）| 可用（最优区间）| 有条件（高频混叠前带宽足够）| 有条件（建议仅用 ≤ 8 kHz 子带）|
-| 3D 任意阵 | 可用 | 可用 | 可用 | 可用（需实测坐标与全向标定）|
+| ULA d ≥ 60 mm（M=4 → L=180 mm，`f_low` 0.95 kHz）| **有条件**：`f_alias` 2.86 kHz < 4 kHz，仅 0–2.9 kHz 无混叠 | **有条件**：同上（0–2.9 kHz）| **有条件**：同上 | **有条件**：同上 |
+| ULA d = 20–40 mm（M=4；d=40 → L=120 mm）| d=40：**可用**（`f_alias` 4.29 kHz ≥ 4 kHz 且 `f_low` 1.43 kHz）；d=20：**有条件**（`f_low` 2.86 kHz）| **有条件**：0–4.3 kHz（d=40）/ 0–8.6 kHz（d=20）无混叠，但低频段无空间选择性 | **有条件** | **有条件** |
+| UCA M=4, r=32 mm（L=64 mm）| **有条件**：`f_alias` 3.79 kHz < 4 kHz，且 `f_low` 2.68 kHz | **有条件**：0–3.8 kHz 无混叠，`f_low` 2.68 kHz [R1] | **有条件**：限带 ≤ 3.8 kHz | **有条件**：限带 ≤ 3.8 kHz |
+| UCA M=6–8, r ≥ 40 mm | M=8 r=50：**可用**（`f_alias` 4.48 kHz ≥ 4 kHz，`f_low` 1.72 kHz）；M=6 r=40：**有条件**（`f_low` 2.14 kHz）| **有条件**：0–4.3 / 4.5 kHz 无混叠 | **有条件**：仅 ≤ 4.5 kHz | **有条件**：仅 ≤ 4.5 kHz |
+| DMA d = 8–15 mm | **可用**（`f_alias` 11.4–21.4 kHz；受自噪声约束，见 R15）| **可用**（最优区间；受 R15 约束）| **有条件**：限带 ≤ 8 kHz 子带 | **有条件**：建议仅用 ≤ 8 kHz 子带 |
+| 3D 任意阵 | 按该阵的 `L` 与 `d_min` 查前四行，不单独判定 | 同左 | 同左 | 同左 |
 
-判定口径：**"可用" = f_alias ≥ fs/2 × 0.8 且 f_low ≤ 1 kHz**；**"有条件" = 存在混叠但可用限带/容忍策略**；空白组合（f_low > f_alias）不进入产品候选。
+判定口径（v0.3 修订）：**"可用" = `f_alias ≥ fs/2`（全带无混叠）且 `f_low ≤ 2 kHz`**；**"有条件" = `f_alias ≥ 1 kHz` 但不满足上述任一条件**（需限带，或低频无空间选择性）；**`f_alias < 1 kHz` 记"不建议"**，不进入产品候选。**例外**：DMA 的低频指向性来自差分而非延时求和，`f_low = c/(2L)` 对它不适用，改由 WNG 与自噪声（R15）判定。表中 `f_low` 按 M=4（ULA）/ M=8（UCA 6–8）计算；M 更小时 `f_low` 升高，需按 1.3.1 的 `L=(M−1)d` 重算。
 
 #### 1.3.4 从需求反推参数（选型规则）
 
@@ -224,6 +282,12 @@
 | `mics` | (−32,0,0) (0,−32,0) (32,0,0) (0,32,0) mm | [已验证：[odas.cfg](file:///workspace/usb_4_mic_array-xzmxofgg/odas.cfg#L58-L92)]（仓库以 m 给出 ±0.032）|
 | `radius_mm` / `aperture_mm` | 32 / 64 | 派生 |
 | `spacing_mm`（相邻弦长）| 45.25 = 2·32·sin(45°) | 派生 [估算] |
+| `geometry.normal_axis` | `+z`（阵元全在 xy 平面）| 由 `mics` 的 z 全为 0 推出；R14 要求 |
+| `field.model` | `far_field` | 依据：`switch_distance_m(8 kHz) = 0.19 m`，而 `R1` 标称使用距离 ≥ 0.3 m，落在远场 [估算] |
+| `field.switch_distance_m` | 0.19 m @ 8 kHz；0.024 m @ 1 kHz | `2L²f/c`，L = 64 mm [估算] |
+| `directivity.element` | `omni`（MEMS 阵元近似全向）| [假设]，需按器件规格书确认 |
+| `directivity.f_max_hz` | 7600（= 0.95 × 8 kHz，全向不截短带宽）| 派生 |
+| `acoustics.self_noise_dbov` | 占位 −92，须实测替换 | [待确认]：静音房 10 min 本底测量 |
 | `sampling.fs` | 16000（单值，无 48 kHz 选项）| [已验证：README L14] |
 | `sampling.bit_depth` | 16 | [已验证：test/rms.py `paInt16`] |
 | `sampling.channel_count` | 6 | [已验证：README L34-L38] |
@@ -355,7 +419,7 @@ flowchart LR
 | 测点 | 覆盖方位网格的关键点（≥ 4 点，含 0°/90°/180°/270°）| 点数随几何与目标精度变 | 0°/90°/180°/270°，1.0 m |
 | 几何核定 | 逐点检查"期望阵元先到" | 期望值由 `mics` + `c` 计算 | 与 2.3 表比对 |
 | 增益标定 | 逐通道 RMS 差 → `gain_db`（相对参考麦）| 参考麦由 profile 指定 | `mic2`（0° 位）|
-| 延迟标定 | 互相关峰 → `delay_samples`（分数延迟）| 精度按采样点归一 | |delay| ≤ 0.05 采样 |
+| 延迟标定 | 互相关峰 → `delay_samples`（分数延迟）| 精度按采样点归一 | `\|delay\| ≤ 0.05` 采样 |
 | 频响标定 | 1/3 倍频程差 → `eq_bands` | 频带按 fs/2 归一 | 100 Hz–7.2 kHz |
 | 判据 | `\|gain_db\| ≤ 0.5`、`\|delay_samples\| ≤ 0.05`、位置误差 ≤ 2% `d_min` | 全通用 | 同左 |
 | 留痕 | `calib` 带设备序列号、固件版本、温湿度、时间戳；有效期 12 个月或拆装后作废 | — | 同左 |
@@ -412,7 +476,7 @@ flowchart LR
 | 声源指向性 | 点源（全向）| 真人/扬声器有指向性 | 高频（> 4 kHz）允许 2–3 dB 偏差 [假设] |
 | 噪声 | 外部噪声库按 SNR 加性混合；也可在房间内放噪声源 | 现场录背景噪（空调/风扇/多人 babble）| 长时平均谱差 ≤ 3 dB/倍频程 |
 | 时钟 | 按 ppm 逐通道重采样注入（如 20 ppm）| 长录相位漂移测量 | 漂移曲线斜率一致（±20%）|
-| 增益 | 逐通道 ±1 dB 随机 + 全局电平归一 | 校准后 `calib.json` | 校准后 `|gain_db| ≤ 0.5 dB` |
+| 增益 | 逐通道 ±1 dB 随机 + 全局电平归一 | 校准后 `calib.json` | 校准后 `\|gain_db\|` ≤ 0.5 dB |
 | 位置 | 标称坐标 + 随机扰动（σ = 0.5 / 2 mm 两档）| CAD + 脉冲法实测 | 位置误差 ≤ 0.5 mm |
 | 自噪声 | 加 `sigma2_awgn` 或录设备本底 | 静音房长录本底（dBFS/Hz）| 本底谱差 ≤ 3 dB |
 
@@ -508,7 +572,7 @@ flowchart LR
 {
   "contract_version": "1.0",
   "calib_id": "R1-20261218-0001",
-  "asd_ref": "r1-4mic/asd/1.0",
+  "asd_ref": "r1-4mic/asd/1.1",
   "device": {"model": "respeaker-usb-4mic", "fw": "6ch", "vid": "0x2886", "pid": "0x0018"},
   "fs": 16000,
   "mapping_verified": true,
@@ -568,7 +632,7 @@ sequenceDiagram
 | 码 | 触发条件 | 降级行为 |
 | --- | --- | --- |
 | `E_CONTRACT` | `contract_version` 主版本不符 | 拒绝启动 |
-| `E_ASD` | `ASD` 校验失败（R01–R10）| 拒绝启动 |
+| `E_ASD` | `ASD` 校验失败（R01–R15）| 拒绝启动 |
 | `E_FS` | `fs != ASD.sampling.fs` 或不在枚举内 | 拒绝启动（不重采样）|
 | `E_CHMAP` | `channel_map` 与 `ASD`/`calib` 不一致，或 `mic*` 缺失 | 降级单通道 + `NS` |
 | `E_CALIB` | `calib` 缺失/过期/序列号不符/`mapping_verified=false` | 降级单通道 + 告警 |
@@ -603,7 +667,7 @@ sequenceDiagram
 
 ### 6.2 验证矩阵（阵列 × 采样率，通用层最低覆盖要求）
 
-**最低覆盖要求（缺一不予验收）**：几何覆盖 `ULA / UCA / DMA / 3D` 各至少 1 组；`M` 覆盖 2 / 4 / 6 / 8；`fs` 覆盖 8 / 16 / 32 / 48 kHz 各至少 1 组；且必须包含 1 组"f_low > f_alias 的非法组合"用于验证 R09 能拦住。
+**最低覆盖要求（缺一不予验收）**：几何覆盖 `ULA / UCA / DMA / 3D` 各至少 1 组；`M` 覆盖 2 / 4 / 6 / 8；`fs` 覆盖 8 / 16 / 32 / 48 kHz 各至少 1 组；且必须包含 **4 组硬拒绝用例**（V12a–V12d，分别命中 R02 / R03 / R10 / R13）。**v0.3 修订**：原"`f_low > f_alias` 的非法组合"经复核不可达（规则几何下 `L ≥ d_min` 恒成立，见 R09 注），已废弃。
 
 | 编号 | 几何 | M | 关键尺寸 | fs | 帧长/hop | 覆盖目的 | 优先级 | 数据来源 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -618,9 +682,12 @@ sequenceDiagram
 | V09 | 3D 任意 | 6 | 非共面 | 16k | 512/160 | 俯仰可辨 + 标定成本 | P2 | 仿真 |
 | V10 | UCA | 4 | r = 32 mm | 8k | 256/80 | 低采样率回退路径 | P2 | 仿真 |
 | V11 | ULA | 4 | d = 60 mm | 32k | 1024/320 | 32 kHz 中间档 | P2 | 仿真 |
-| V12 | 非法组合 | 2 | d = 5 mm | 48k | 1536/480 | R04/R09 拦截验证 | P0 | 仿真 |
+| V12a | 非法配置 | 4 | `channel_map` 重复引用 `mic1`、缺 `mic2` | 16k | 512/160 | R02 硬拒绝 | P0 | 构造（无需信号）|
+| V12b | 非法配置 | 4 | 两阵元相距 2 mm（其余 32 mm）| 16k | 512/160 | R03/R06 硬拒绝 | P0 | 构造 |
+| V12c | 非法配置 | 4 | `aperture_mm` 声明 200、坐标实算 64 | 16k | 512/160 | R10 硬拒绝 | P0 | 构造 |
+| V12d | 非法配置 | 4 | `directivity.element = cardioid` 且无 `orientation_deg` | 16k | 512/160 | R13 硬拒绝（v1.1 新增）| P0 | 构造 |
 
-**矩阵执行策略**：V01–V03、V12 每轮回归必跑（P0，约 4 组 × 300 条）；P1/P2 按里程碑跑；每组产出"该几何的 DAS 基线 + 目标算法"两行，用于比较"性能是否随几何按预期变化"。
+**矩阵执行策略**：V01–V03、V12a–V12d 每轮回归必跑（P0，7 组 × 300 条）；P1/P2 按里程碑跑；每组产出"该几何的 DAS 基线 + 目标算法"两行，用于比较"性能是否随几何按预期变化"。V12a–V12d 的通过标准是**加载被拒绝且错误码正确**，产出为空。
 
 ### 6.3 通用层验收：「换一组参数仍能工作」
 
@@ -629,7 +696,7 @@ sequenceDiagram
 | 判据 | 内容 | 通过标准 |
 | --- | --- | --- |
 | A 零代码改动 | 只替换 `ASD` + `calib`（必要时加 scenario 配置），算法仓库无 diff | `git diff --stat` 为空 |
-| B 契约自洽 | `ASD` 校验 R01–R10 全过；`AudioFrame`/`DoaResult`/`calib` 三份契约校验通过 | 无 `E_*` 错误码 |
+| B 契约自洽 | `ASD` 校验 R01–R15 全过；`AudioFrame`/`DoaResult`/`calib` 三份契约校验通过 | 无 `E_*` 错误码 |
 | C 指标不崩 | 相对**该几何自身的 DAS 基线**：STOI 不下降超过 0.01；DOA MAE ≤ 该几何理论分辨率 × 2 | 见 6.5 指标表 |
 | D 物理可解释 | 性能随 `f_alias`/`f_low` 的变化落在预测区间内（如 48k 限带后高频收益归零属预期，不算回归）| 提交"几何-性能"对照表 |
 | E 可复现 | 同随机种子两次运行 STOI 差 ≤ 0.005；离线与实时（同 N/H）结果 STOI 差 ≤ 0.01 | 自动比对 |
@@ -769,7 +836,7 @@ flowchart TD
 
 ## 附录 A：已验证事实清单（`R1` profile 取证，便于架构师复核）
 
-> 说明：以下事实全部来自本次挂载的 4 个仓库，**用于支撑 `R1` 这一份 profile 与通用层的仿真工具链**；它们不构成"通用层必须如此"的依据。凡涉及具体几何/采样率/通道数的条目，一律按 `R1` 取值理解。
+> 说明：以下事实全部来自本次**已挂载**的 4 个仓库（usb_4_mic_array、pyroomacoustics、BeamformIt、Sound_Localization_Algorithms），**用于支撑 `R1` 这一份 profile 与通用层的仿真工具链**；它们不构成"通用层必须如此"的依据。未挂载的仓库（含 `beamformers`、`beamforming_2` 等通用层参考实现）本文未展开分析，**不等于未纳入项目**，其结论以算法侧的逐仓分析为准。凡涉及具体几何/采样率/通道数的条目，一律按 `R1` 取值理解。
 
 | # | 事实 | 位置 |
 | --- | --- | --- |
